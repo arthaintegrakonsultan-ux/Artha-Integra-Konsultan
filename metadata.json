@@ -1,0 +1,6 @@
+{
+  "name": "ArthaLedger — Sistem Laporan Keuangan",
+  "description": "Aplikasi akuntansi dan laporan keuangan lengkap untuk konsultan keuangan: multi-PT, COA Jasa/Dagang/Manufaktur, Neraca, Laba Rugi, Buku Besar, PPh Badan, Rekonsiliasi Bank, serta Import/Export Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
