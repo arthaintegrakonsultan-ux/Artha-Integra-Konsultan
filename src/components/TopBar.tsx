@@ -1,5 +1,5 @@
 import React from 'react';
-import { Building2, Download, Menu, Sparkles, Trash2 } from 'lucide-react';
+import { Building2, Download, Menu, Trash2 } from 'lucide-react';
 import { ActivePage, ClientCompany } from '../types/accounting';
 import { BUSINESS_TYPE_LABELS } from '../utils/formatters';
 
@@ -13,26 +13,28 @@ interface TopBarProps {
   onExportExcel: () => void;
   onOpenClientModal: () => void;
   onTogglePkp: () => void;
-  onOpenAiModal: () => void;
   onOpenWipeModal: () => void;
   onOpenMobileMenu: () => void;
 }
 
 const PAGE_TITLES: Record<ActivePage, string> = {
   dashboard: 'Ikhtisar Keuangan',
+  operasional: 'Dashboard Penjualan, Piutang, Hutang & Stok',
   penjualan: 'Penjualan & Pelunasan Piutang',
   pembelian: 'Pembelian & Pembayaran Utang',
   biaya: 'Input Biaya & Beban',
-  persediaan: 'Kartu Stok, HPP & Produksi Manufaktur',
-  mutasi: 'Mutasi Rekening & Impor Bank',
+  persediaan: 'Kartu Stok, Stock Opname & Produksi',
+  mutasi: 'Dashboard Impor & Klasifikasi Mutasi Rekening',
   jurnal: 'Jurnal Umum, Saldo Awal & Tutup Buku',
-  'laba-rugi': 'Laporan Laba Rugi',
-  neraca: 'Laporan Posisi Keuangan (Neraca)',
-  'arus-kas': 'Arus Kas, Perubahan Ekuitas & CALK',
+  'laba-rugi': 'Laporan Laba Rugi (SAK EP)',
+  neraca: 'Laporan Posisi Keuangan / Neraca (SAK EP)',
+  'arus-kas': 'Arus Kas, Perubahan Ekuitas & CALK (SAK EP)',
+  'neraca-lajur': 'Neraca Lajur (Trial Balance Worksheet 10 Kolom)',
   'buku-besar': 'Buku Besar',
   'aset-tetap': 'Daftar Aset Tetap & Penyusutan Fiskal',
   'ppn-potput': 'PPN Masa & PPh Potput (21 / 23 / 4 Ayat 2)',
-  'pph-badan': 'Perhitungan PPh Badan (SPT 1771)',
+  'pph-21': 'Perhitungan Gaji & SPT PPh Pasal 21 (TER PMK 168/2023)',
+  'pph-badan': 'PPh Badan (SPT 1771), Angsuran PPh 25 & Daftar Nominatif',
   rekonsiliasi: 'Rekonsiliasi Bank',
   coa: 'Daftar Akun (COA)',
   'import-export': 'Impor, Ekspor & Hapus Data',
@@ -48,12 +50,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportExcel,
   onOpenClientModal,
   onTogglePkp,
-  onOpenAiModal,
   onOpenWipeModal,
   onOpenMobileMenu,
 }) => {
   return (
-    <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 py-3 no-print">
+    <header className="bg-white border-b border-slate-200 px-4 lg:px-8 py-3 no-print">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -124,15 +125,6 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="bg-transparent font-mono text-navy-900 focus:outline-none"
             />
           </div>
-
-          <button
-            type="button"
-            onClick={onOpenAiModal}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gold-300 bg-gold-50 hover:bg-gold-100 text-xs font-semibold text-navy-900 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-gold-600" />
-            <span>Asisten AI</span>
-          </button>
 
           <button
             type="button"

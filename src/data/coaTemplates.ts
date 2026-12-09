@@ -7,6 +7,7 @@ import {
   SalesRecord,
   ExpenseRecord,
 } from '../types/accounting';
+import { computeMonthlyPayrollTax } from '../utils/pph21Engine';
 
 export interface PsakStandardInfo {
   code: string;
@@ -60,8 +61,22 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Penerimaan kas outlet/cabang yang belum disetor ke rekening bank',
     },
     {
+      code: '1-1130',
+      name: 'Kas Valuta Asing',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Saldo kas tunai dalam mata uang asing untuk keperluan perjalanan dinas atau operasional ekspor/impor',
+    },
+    {
+      code: '1-1140',
+      name: 'Dana Taktis & Cash Float Kasir / Outlet',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Modal uang kembalian kasir atau dana operasional harian di masing-masing titik penjualan',
+    },
+    {
       code: '1-1200',
-      name: 'Bank BCA Operasional',
+      name: 'Bank BCA',
       category: 'aset_lancar',
       normalBalance: 'debit',
       isBankAccount: true,
@@ -71,7 +86,7 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
     },
     {
       code: '1-1210',
-      name: 'Bank Mandiri Giro',
+      name: 'Bank Mandiri',
       category: 'aset_lancar',
       normalBalance: 'debit',
       isBankAccount: true,
@@ -80,7 +95,7 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
     },
     {
       code: '1-1220',
-      name: 'Bank BRI Operasional',
+      name: 'Bank BRI',
       category: 'aset_lancar',
       normalBalance: 'debit',
       isBankAccount: true,
@@ -89,7 +104,7 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
     },
     {
       code: '1-1230',
-      name: 'Bank BNI Operasional',
+      name: 'Bank BNI',
       category: 'aset_lancar',
       normalBalance: 'debit',
       isBankAccount: true,
@@ -98,12 +113,12 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
     },
     {
       code: '1-1240',
-      name: 'Bank Syariah / Rekening Valuta Asing',
+      name: 'Bank BSI',
       category: 'aset_lancar',
       normalBalance: 'debit',
       isBankAccount: true,
       psakRef: 'PSAK 202 / 221',
-      psakNote: 'Rekening perbankan syariah atau rekening valas (dijabarkan pada kurs penutup)',
+      psakNote: 'Rekening Bank Syariah Indonesia atau rekening valas (dijabarkan pada kurs penutup)',
     },
     {
       code: '1-1250',
@@ -115,12 +130,36 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
     },
     {
       code: '1-1260',
-      name: 'Rekening Escrow / Virtual Account / Dompet Digital Bisnis',
+      name: 'Escrow / Virtual Account',
       category: 'aset_lancar',
       normalBalance: 'debit',
       isBankAccount: true,
       psakRef: 'PSAK 201 / 202',
-      psakNote: 'Saldo penampungan payment gateway, marketplace, atau escrow operasional',
+      psakNote: 'Saldo penampungan payment gateway, marketplace, atau escrow',
+    },
+    {
+      code: '1-1270',
+      name: 'Bank CIMB Niaga',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      isBankAccount: true,
+      psakNote: 'Saldo giro atau rekening transaksi bisnis di Bank CIMB Niaga',
+    },
+    {
+      code: '1-1275',
+      name: 'Bank Permata',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      isBankAccount: true,
+      psakNote: 'Saldo giro atau rekening transaksi bisnis di Bank Permata',
+    },
+    {
+      code: '1-1280',
+      name: 'Bank Danamon',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      isBankAccount: true,
+      psakNote: 'Saldo giro atau rekening transaksi bisnis di Bank Danamon',
     },
     {
       code: '1-1290',
@@ -174,6 +213,27 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Tagihan non-usaha seperti klaim asuransi, komisi pihak ketiga, dan denda vendor',
     },
     {
+      code: '1-1350',
+      name: 'Piutang Sewa, Royalti & Komisi',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Tagihan atas pendapatan sewa aset, royalti, atau komisi keagenan yang masih harus diterima',
+    },
+    {
+      code: '1-1360',
+      name: 'Piutang Klaim Asuransi & Retur Pemasok',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Tagihan penggantian klaim asuransi atau pengembalian dana dari pemasok atas retur pembelian',
+    },
+    {
+      code: '1-1370',
+      name: 'Piutang Pemegang Saham / Direksi',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Pinjaman atau tagihan jangka pendek kepada pemegang saham maupun pengurus perusahaan',
+    },
+    {
       code: '1-1390',
       name: 'Cadangan Kerugian Penurunan Nilai (CKPN) Piutang',
       category: 'aset_lancar',
@@ -192,6 +252,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Persediaan bahan habis pakai operasional kantor (ATK, cetakan, pantry)',
     },
     {
+      code: '1-1510',
+      name: 'Persediaan Materai, Benda Pos & Voucher Operasional',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Stok materai tempel/elektronik, perangko, dan voucher operasional yang belum terpakai',
+    },
+    {
       code: '1-1550',
       name: 'Uang Muka Pembelian ke Pemasok (Vendor)',
       category: 'aset_lancar',
@@ -206,6 +273,20 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 201',
       psakNote: 'Uang muka kegiatan lapangan/proyek yang menunggu laporan pertanggungjawaban (LPJ)',
+    },
+    {
+      code: '1-1570',
+      name: 'Uang Muka Pembelian Aset Tetap',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Pembayaran uang muka pengadaan mesin, kendaraan, atau bangunan sebelum aset diterima',
+    },
+    {
+      code: '1-1580',
+      name: 'Uang Muka Kontrak Proyek & Subkontraktor',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Pembayaran uang muka kepada subkontraktor atau pelaksana proyek sebelum serah terima progres',
     },
     {
       code: '1-1600',
@@ -238,6 +319,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 201',
       psakNote: 'Biaya kontrak iklan, maintenance IT, atau software tahunan dibayar dimuka',
+    },
+    {
+      code: '1-1640',
+      name: 'Biaya Perizinan & Registrasi Usaha Dibayar Dimuka',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Biaya pengurusan izin usaha, sertifikasi, dan akta yang diamortisasi dalam jangka pendek',
     },
     {
       code: '1-1800',
@@ -280,6 +368,20 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakRef: 'PSAK 212',
       psakNote: 'Klaim pengembalian pajak (restitusi) atau kelebihan setor pajak',
     },
+    {
+      code: '1-1850',
+      name: 'PPh Pasal 21 Lebih Bayar Kompensasi Masa',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Kelebihan setor PPh Pasal 21 dari SPT Masa sebelumnya yang dikompensasikan ke masa berikutnya',
+    },
+    {
+      code: '1-1860',
+      name: 'Kredit Pajak Luar Negeri (PPh Pasal 24) Dibayar Dimuka',
+      category: 'aset_lancar',
+      normalBalance: 'debit',
+      psakNote: 'Pajak penghasilan yang dipotong atau dibayar di luar negeri dan dapat dikreditkan di SPT Badan',
+    },
 
     // Aset Tidak Lancar (PSAK 216, 116, 238, 212, 109)
     {
@@ -299,12 +401,26 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Aset tetap tanah dengan masa manfaat tidak terbatas (tidak disusutkan)',
     },
     {
+      code: '1-2150',
+      name: 'Prasarana Tanah, Jalan, Parkir & Pagar',
+      category: 'aset_tetap',
+      normalBalance: 'debit',
+      psakNote: 'Perbaikan lahan, pengerasan jalan akses, area parkir, pagar, dan drainase kawasan usaha',
+    },
+    {
       code: '1-2200',
       name: 'Bangunan Kantor & Gudang',
       category: 'aset_tetap',
       normalBalance: 'debit',
       psakRef: 'PSAK 216',
       psakNote: 'Diakui sebesar biaya perolehan dikurangi akumulasi penyusutan dan penurunan nilai',
+    },
+    {
+      code: '1-2220',
+      name: 'Bangunan Gudang, Workshop & Pabrik',
+      category: 'aset_tetap',
+      normalBalance: 'debit',
+      psakNote: 'Gedung penyimpanan stok, ruang bengkel, atau fasilitas bangunan produksi tersendiri',
     },
     {
       code: '1-2250',
@@ -323,12 +439,33 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Aset berwujud operasional disusutkan secara sistematis selama masa manfaat ekonomis',
     },
     {
+      code: '1-2310',
+      name: 'Furnitur, Meja & Perlengkapan Kantor',
+      category: 'aset_tetap',
+      normalBalance: 'debit',
+      psakNote: 'Meja kerja, kursi, lemari arsip, rak dokumen, dan partisi ruang kantor',
+    },
+    {
+      code: '1-2330',
+      name: 'Perangkat IT, Server, Jaringan & CCTV',
+      category: 'aset_tetap',
+      normalBalance: 'debit',
+      psakNote: 'Perangkat keras server, router jaringan, komputer kerja, mesin absensi, dan sistem keamanan CCTV',
+    },
+    {
       code: '1-2400',
       name: 'Kendaraan Operasional',
       category: 'aset_tetap',
       normalBalance: 'debit',
       psakRef: 'PSAK 216',
       psakNote: 'Kendaraan operasional milik entitas untuk distribusi/operasional',
+    },
+    {
+      code: '1-2450',
+      name: 'Alat Berat, Forklift & Kendaraan Angkut Logistik',
+      category: 'aset_tetap',
+      normalBalance: 'debit',
+      psakNote: 'Truk box, mobil pick-up distribusi, forklift, dan kendaraan niaga angkut barang',
     },
     {
       code: '1-2500',
@@ -345,6 +482,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 238',
       psakNote: 'Aset non-moneter teridentifikasi tanpa wujud fisik yang diamortisasi sesuai umur manfaat',
+    },
+    {
+      code: '1-2620',
+      name: 'Hak Sewa Jangka Panjang & Waralaba (Franchise)',
+      category: 'aset_tetap',
+      normalBalance: 'debit',
+      psakNote: 'Hak guna merek waralaba, konsesi, atau kontrak sewa jangka panjang yang diamortisasi',
     },
     {
       code: '1-2650',
@@ -388,12 +532,26 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Akumulasi penyusutan bangunan kantor, toko, maupun gudang',
     },
     {
+      code: '1-2915',
+      name: 'Akumulasi Penyusutan Furnitur & Perangkat IT',
+      category: 'akumulasi_penyusutan',
+      normalBalance: 'credit',
+      psakNote: 'Akumulasi penyusutan furnitur kantor, server, komputer kerja, dan perangkat jaringan',
+    },
+    {
       code: '1-2920',
       name: 'Akumulasi Penyusutan Aset Hak Guna & Amortisasi',
       category: 'akumulasi_penyusutan',
       normalBalance: 'credit',
       psakRef: 'PSAK 116 / 238',
       psakNote: 'Akumulasi penyusutan aset hak guna sewa dan amortisasi aset takberwujud',
+    },
+    {
+      code: '1-2930',
+      name: 'Akumulasi Penyusutan Alat Berat & Prasarana',
+      category: 'akumulasi_penyusutan',
+      normalBalance: 'credit',
+      psakNote: 'Akumulasi penyusutan alat berat, forklift, kendaraan niaga, dan prasarana tanah',
     },
 
     // Liabilitas Jangka Pendek (PSAK 109, 237, 219, 212, 116)
@@ -421,6 +579,20 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'credit',
       psakRef: 'PSAK 109',
       psakNote: 'Giro/cek yang telah diterbitkan kepada vendor namun belum jatuh tempo kliring',
+    },
+    {
+      code: '2-1130',
+      name: 'Utang Kartu Kredit Korporasi',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Tagihan kartu kredit perusahaan untuk belanja operasional, langganan software, atau perjalanan dinas',
+    },
+    {
+      code: '2-1140',
+      name: 'Utang Ekspedisi, Kepabeanan & Logistik',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Kewajiban kepada penyedia jasa angkut, freight forwarder, dan kepabeanan',
     },
     {
       code: '2-1150',
@@ -455,12 +627,33 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Iuran BPJS Kesehatan, JHT, JP, JKK, JKM yang masih harus disetor',
     },
     {
+      code: '2-1230',
+      name: 'Utang Komisi Penjualan & Insentif Agen',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Akrual komisi penjualan tim sales maupun agen eksternal yang belum dibayarkan',
+    },
+    {
+      code: '2-1240',
+      name: 'Utang Jasa Audit, Konsultan & Legal Akrual',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Biaya jasa profesional akuntan, penasihat hukum, dan konsultan yang masih harus dibayar',
+    },
+    {
       code: '2-1250',
       name: 'Liabilitas Imbalan Kerja Jangka Pendek (THR & Bonus)',
       category: 'liabilitas_pendek',
       normalBalance: 'credit',
       psakRef: 'PSAK 219',
       psakNote: 'Akrual THR, cuti berimbalan, dan bonus kinerja yang jatuh tempo <= 12 bulan',
+    },
+    {
+      code: '2-1260',
+      name: 'Utang Listrik, Air, Internet & Utilitas Akrual',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Tagihan utilitas kantor dan gudang periode berjalan yang jatuh tempo pembayaran bulan berikutnya',
     },
     {
       code: '2-1410',
@@ -506,12 +699,33 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Kewajiban angsuran PPh 25 masa berjalan dan pajak daerah/PB1/reklame terutang',
     },
     {
+      code: '2-1460',
+      name: 'Utang PPh Pasal 15 (Pelayaran / Penerbangan)',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Utang pemotongan atau setoran PPh Pasal 15 atas jasa pelayaran, penerbangan, atau charter',
+    },
+    {
+      code: '2-1470',
+      name: 'Utang Bea Masuk, Cukai & Pungutan Ekspor',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Kewajiban kepabeanan atas barang impor/ekspor yang masih harus diselesaikan ke kas negara',
+    },
+    {
       code: '2-1490',
       name: 'Utang Pajak Penghasilan Badan (Pasal 29)',
       category: 'liabilitas_pendek',
       normalBalance: 'credit',
       psakRef: 'PSAK 212',
       psakNote: 'Kewajiban pajak kini badan akhir tahun setelah dikurangi kredit pajak',
+    },
+    {
+      code: '2-1510',
+      name: 'Uang Muka Jaminan Pelanggan (Customer Deposit)',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Titipan dana jaminan kontrak, sewa, atau kemasan dari pelanggan yang dapat dikembalikan',
     },
     {
       code: '2-1550',
@@ -528,6 +742,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'credit',
       psakRef: 'PSAK 116',
       psakNote: 'Bagian pokok liabilitas sewa pembiayaan/hak guna yang jatuh tempo dalam 12 bulan',
+    },
+    {
+      code: '2-1650',
+      name: 'Utang Cicilan & Pembiayaan Aset Jangka Pendek',
+      category: 'liabilitas_pendek',
+      normalBalance: 'credit',
+      psakNote: 'Angsuran pembelian kendaraan, peralatan, atau mesin yang jatuh tempo <= 12 bulan',
     },
     {
       code: '2-1700',
@@ -580,6 +801,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Utang multifinance/leasing untuk pembiayaan aset produktif (> 12 bulan)',
     },
     {
+      code: '2-2180',
+      name: 'Utang Obligasi / Wesel Bayar Jangka Panjang',
+      category: 'liabilitas_panjang',
+      normalBalance: 'credit',
+      psakNote: 'Surat utang atau wesel bayar jangka panjang dengan jatuh tempo lebih dari satu tahun',
+    },
+    {
       code: '2-2200',
       name: 'Liabilitas Sewa Jangka Panjang',
       category: 'liabilitas_panjang',
@@ -604,12 +832,26 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Liabilitas imbalan pensiun/pesangon karyawan sesuai UU Cipta Kerja (perhitungan aktuaria)',
     },
     {
+      code: '2-2350',
+      name: 'Uang Jaminan Pelanggan Jangka Panjang',
+      category: 'liabilitas_panjang',
+      normalBalance: 'credit',
+      psakNote: 'Dana jaminan kontrak sewa atau kemitraan yang baru dikembalikan setelah lebih dari 12 bulan',
+    },
+    {
       code: '2-2400',
       name: 'Liabilitas Pajak Tangguhan',
       category: 'liabilitas_panjang',
       normalBalance: 'credit',
       psakRef: 'PSAK 212',
       psakNote: 'Kewajiban pajak penghasilan masa depan akibat perbedaan temporer kena pajak',
+    },
+    {
+      code: '2-2500',
+      name: 'Provisi Garansi & Restorasi Jangka Panjang',
+      category: 'liabilitas_panjang',
+      normalBalance: 'credit',
+      psakNote: 'Kewajiban estimasi purnajual, garansi produk, atau biaya pemulihan aset jangka panjang',
     },
 
     // Ekuitas (PSAK 201)
@@ -656,6 +898,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Akumulasi laba bersih tahun-tahun sebelumnya yang belum dibagikan sebagai dividen',
     },
     {
+      code: '3-2150',
+      name: 'Penyesuaian Saldo Laba Periode Lalu',
+      category: 'ekuitas',
+      normalBalance: 'credit',
+      psakNote: 'Koreksi atau penyesuaian langsung pada saldo laba ditahan dari periode buku sebelumnya',
+    },
+    {
       code: '3-2200',
       name: 'Penghasilan Komprehensif Lain (OCI)',
       category: 'ekuitas',
@@ -670,6 +919,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 201',
       psakNote: 'Distribusi laba kepada pemegang saham atau penarikan pemilik (mengurangi ekuitas)',
+    },
+    {
+      code: '3-3200',
+      name: 'Saham Treasuri (Treasury Stock)',
+      category: 'ekuitas',
+      normalBalance: 'debit',
+      psakNote: 'Saham perusahaan yang dibeli kembali dari pemegang saham (akun pengurang ekuitas)',
     },
 
     // Beban Operasional Umum & Penjualan (PSAK 219, 116, 216, 238, 109, 201, 212)
@@ -722,6 +978,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Beban jasa kini/pesangon karyawan sesuai PSAK 219 (koreksi fiskal jika masih berupa cadangan)',
     },
     {
+      code: '6-1160',
+      name: 'Beban Gaji, Tunjangan & Honorarium Direksi / Komisaris',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Gaji pokok, tunjangan jabatan, dan honorarium jajaran direksi maupun dewan komisaris',
+    },
+    {
       code: '6-1200',
       name: 'Beban Sewa Jangka Pendek & Nilai Rendah',
       category: 'beban_operasional',
@@ -754,6 +1017,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Biaya satpam, kebersihan lingkungan, iuran lingkungan/IPL, dan air minum kantor',
     },
     {
+      code: '6-1240',
+      name: 'Beban Listrik, Air & Kebersihan Gudang / Cabang',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya utilitas, pengamanan, dan kebersihan khusus fasilitas gudang atau kantor cabang',
+    },
+    {
       code: '6-1300',
       name: 'Beban Listrik, Air & Telepon',
       category: 'beban_operasional',
@@ -768,6 +1038,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 201',
       psakNote: 'Langganan internet fiber, server cloud, email perusahaan, dan aplikasi SaaS bulanan',
+    },
+    {
+      code: '6-1320',
+      name: 'Beban Pos, Pengiriman Surat & Paket Pulsa/Data',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya komunikasi seluler staf operasional, paket data lapangan, dan pengiriman surat kantor',
     },
     {
       code: '6-1400',
@@ -810,6 +1087,20 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Biaya partisipasi pameran dagang, seminar pemasaran, dan sponsor promosi',
     },
     {
+      code: '6-1450',
+      name: 'Beban Sampel Produk, Hadiah Promosi & Brosur',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Pemberian contoh barang dagang gratis, katalog produk, dan suvenir promosi penjualan',
+    },
+    {
+      code: '6-1460',
+      name: 'Beban Riset Pasar & Survei Pelanggan',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya studi pasar, survei kepuasan pelanggan, dan konsultasi strategi pemasaran',
+    },
+    {
       code: '6-1500',
       name: 'Beban Transportasi & BBM',
       category: 'beban_operasional',
@@ -834,6 +1125,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Pengeluaran tol, parkir operasional, ojek/kurir dokumen, dan pos',
     },
     {
+      code: '6-1530',
+      name: 'Beban Sewa Kendaraan Operasional Jangka Pendek',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya rental mobil atau armada angkutan sementara untuk kebutuhan operasional kantor/penjualan',
+    },
+    {
       code: '6-1600',
       name: 'Beban Perlengkapan Kantor & Alat Tulis (ATK)',
       category: 'beban_operasional',
@@ -848,6 +1146,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 201',
       psakNote: 'Biaya cetak formulir/kop surat, bea meterai dokumen, dan penggandaan arsip',
+    },
+    {
+      code: '6-1620',
+      name: 'Beban Keanggotaan Asosiasi & Referensi Bisnis',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Iuran keanggotaan kamar dagang, asosiasi industri, serta langganan media/data bisnis',
     },
     {
       code: '6-1700',
@@ -866,6 +1171,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Sumbangan keagamaan/sosial/CSR (non-deductible kecuali memenuhi syarat PP 93/2010)',
     },
     {
+      code: '6-1720',
+      name: 'Beban Konsumsi Rapat Internal Kantor',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya konsumsi rapat koordinasi internal tim dan evaluasi manajemen di kantor',
+    },
+    {
       code: '6-1800',
       name: 'Beban Penyusutan Aset Tetap & Hak Guna',
       category: 'beban_operasional',
@@ -873,6 +1185,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       isSystem: true,
       psakRef: 'PSAK 216 / 116',
       psakNote: 'Alokasi beban penyusutan aset tetap kantor & aset hak guna sewa',
+    },
+    {
+      code: '6-1820',
+      name: 'Beban Penyusutan Kendaraan & Peralatan Gudang',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Alokasi penyusutan armada distribusi, forklift, rak penyimpanan, dan peralatan gudang',
     },
     {
       code: '6-1850',
@@ -930,6 +1249,34 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakRef: 'PSAK 201',
       psakNote: 'Beban premi asuransi kebakaran gedung, gudang, stok barang, dan kendaraan usaha',
     },
+    {
+      code: '6-1960',
+      name: 'Beban Riset, Pengembangan & Uji Coba (R&D)',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya penelitian, pengembangan produk baru, purwarupa, dan pengujian teknis',
+    },
+    {
+      code: '6-1970',
+      name: 'Beban Penagihan Piutang & Administrasi Bank Garansi',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Biaya penagihan piutang pelanggan, somasi hukum, dan penerbitan jaminan bank umum',
+    },
+    {
+      code: '6-1980',
+      name: 'Beban Penghapusan Piutang Nyata (Write-Off)',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Penghapusan piutang usaha yang benar-benar tidak dapat ditagih sesuai daftar nominatif',
+    },
+    {
+      code: '6-1990',
+      name: 'Beban Pembulatan & Selisih Kas Kecil',
+      category: 'beban_operasional',
+      normalBalance: 'debit',
+      psakNote: 'Selisih pembulatan transaksi tunai dan rekonsiliasi selisih kecil kas harian',
+    },
 
     // Pendapatan & Beban Diluar Usaha (PSAK 109, 116, 216, 221, 212)
     {
@@ -939,6 +1286,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'credit',
       psakRef: 'PSAK 109 / 212',
       psakNote: 'Pendapatan keuangan atas saldo bank/deposito (umumnya dikenai PPh Final 20% — koreksi negatif fiskal)',
+    },
+    {
+      code: '7-1150',
+      name: 'Pendapatan Bunga Deposito & Instrumen Keuangan',
+      category: 'pendapatan_lain',
+      normalBalance: 'credit',
+      psakNote: 'Imbal hasil bunga deposito berjangka, reksadana pasar uang, dan obligasi perusahaan',
     },
     {
       code: '7-1200',
@@ -973,6 +1327,20 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Penerimaan dividen atau imbal hasil investasi jangka pendek/panjang',
     },
     {
+      code: '7-1600',
+      name: 'Pendapatan Klaim Asuransi & Ganti Rugi Vendor',
+      category: 'pendapatan_lain',
+      normalBalance: 'credit',
+      psakNote: 'Penerimaan dana klaim asuransi aset rusak atau kompensasi penalti keterlambatan pemasok',
+    },
+    {
+      code: '7-1700',
+      name: 'Pendapatan Penjualan Barang Bekas / Afval Non-Produksi',
+      category: 'pendapatan_lain',
+      normalBalance: 'credit',
+      psakNote: 'Hasil penjualan kardus bekas, inventaris usang, atau besi tua di luar kegiatan produksi utama',
+    },
+    {
       code: '7-2100',
       name: 'Beban Administrasi Bank',
       category: 'beban_lain',
@@ -997,6 +1365,13 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       psakNote: 'Biaya keuangan atas fasilitas pinjaman bank, leasing, dan beban bunga liabilitas sewa',
     },
     {
+      code: '7-2250',
+      name: 'Beban Bunga Pinjaman Pemegang Saham / Afiliasi',
+      category: 'beban_lain',
+      normalBalance: 'debit',
+      psakNote: 'Biaya bunga atas fasilitas pinjaman dari pemegang saham atau perusahaan terafiliasi',
+    },
+    {
       code: '7-2300',
       name: 'Kerugian Selisih Kurs & Beban Lain-lain',
       category: 'beban_lain',
@@ -1019,6 +1394,20 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
       normalBalance: 'debit',
       psakRef: 'PSAK 212',
       psakNote: 'Sanksi administrasi STP/SKP pajak (wajib koreksi fiskal positif — Pasal 9 UU PPh)',
+    },
+    {
+      code: '7-2600',
+      name: 'Kerugian Pencurian, Bencana & Force Majeure',
+      category: 'beban_lain',
+      normalBalance: 'debit',
+      psakNote: 'Kerugian tidak terduga akibat kerusakan aset, kehilangan barang, atau kejadian kahar',
+    },
+    {
+      code: '7-2700',
+      name: 'Beban Penurunan Nilai Aset Tetap & Takberwujud',
+      category: 'beban_lain',
+      normalBalance: 'debit',
+      psakNote: 'Penyesuaian penurunan nilai tercatat aset tetap atau aset takberwujud di bawah nilai terpulihkan',
     },
     {
       code: '7-2800',
@@ -1060,6 +1449,14 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
         psakNote: 'Faktur Pajak Masukan yang menunggu masa pengkreditan atau klarifikasi e-Faktur/Coretax',
       },
       {
+        code: '1-1720',
+        name: 'PPN Masukan Tidak Dapat Dikreditkan',
+        category: 'aset_lancar',
+        normalBalance: 'debit',
+        pkpOnly: true,
+        psakNote: 'Pajak Masukan yang belum dibebankan ke biaya atau dikapitalisasi pada perolehan aset tertentu',
+      },
+      {
         code: '2-1300',
         name: 'PPN Keluaran',
         category: 'liabilitas_pendek',
@@ -1077,6 +1474,14 @@ function buildBaseAccounts(isPkp: boolean): Account[] {
         pkpOnly: true,
         psakRef: 'UU PPN',
         psakNote: 'Rekonsiliasi kurang/lebih bayar PPN pada akhir masa pajak',
+      },
+      {
+        code: '2-1320',
+        name: 'Utang PPN Jasa Luar Negeri / KMS',
+        category: 'liabilitas_pendek',
+        normalBalance: 'credit',
+        pkpOnly: true,
+        psakNote: 'PPN terutang atas pemanfaatan Jasa Kena Pajak dari luar daerah pabean atau kegiatan membangun sendiri',
       }
     );
   }
@@ -1155,6 +1560,20 @@ export function getCoaTemplate(businessType: BusinessType, isPkp = true): Accoun
         psakNote: 'Penagihan kembali biaya perjalanan/materi proyek sesuai peran entitas sebagai prinsipal',
       },
       {
+        code: '4-1600',
+        name: 'Pendapatan Lisensi Software, Royalti & Langganan',
+        category: 'pendapatan',
+        normalBalance: 'credit',
+        psakNote: 'Imbalan atas pemakaian aplikasi, lisensi sistem, maupun hak kekayaan intelektual oleh klien',
+      },
+      {
+        code: '4-1700',
+        name: 'Pendapatan Jasa Dukungan Teknis & SLA',
+        category: 'pendapatan',
+        normalBalance: 'credit',
+        psakNote: 'Pendapatan kontrak dukungan teknis berkala dan layanan tingkat jaminan mutu (SLA)',
+      },
+      {
         code: '4-2100',
         name: 'Diskon & Potongan Kontrak Jasa',
         category: 'retur_penjualan',
@@ -1218,6 +1637,20 @@ export function getCoaTemplate(businessType: BusinessType, isPkp = true): Accoun
         normalBalance: 'debit',
         psakRef: 'PSAK 201',
         psakNote: 'Biaya bank garansi pelaksanaan, surety bond, dan asuransi khusus proyek',
+      },
+      {
+        code: '5-1700',
+        name: 'Beban Uji Kualitas, Laboratorium & Sertifikasi Proyek',
+        category: 'hpp_produksi',
+        normalBalance: 'debit',
+        psakNote: 'Pengeluaran pengujian mutu, inspeksi pihak ketiga, dan penerbitan sertifikat hasil pekerjaan',
+      },
+      {
+        code: '6-2100',
+        name: 'Beban Pengadaan Tender, Proposal & Pitching Proyek',
+        category: 'beban_operasional',
+        normalBalance: 'debit',
+        psakNote: 'Biaya persiapan dokumen penawaran tender, lelang proyek, dan presentasi kepada calon klien',
       },
     ];
     return sortAccounts([...base, ...specific]);
@@ -1316,6 +1749,20 @@ export function getCoaTemplate(businessType: BusinessType, isPkp = true): Accoun
         psakNote: 'Komisi penjualan konsinyasi atau insentif target penjualan dari prinsipal',
       },
       {
+        code: '4-1600',
+        name: 'Pendapatan Penjualan Grosir & B2B Korporasi',
+        category: 'pendapatan',
+        normalBalance: 'credit',
+        psakNote: 'Penjualan barang dagang dalam volume besar kepada distributor, instansi, atau korporasi',
+      },
+      {
+        code: '4-1700',
+        name: 'Pendapatan Penjualan Barang Konsinyasi',
+        category: 'pendapatan',
+        normalBalance: 'credit',
+        psakNote: 'Pendapatan atas penjualan barang titip jual melalui mitra ritel maupun distributor',
+      },
+      {
         code: '4-2100',
         name: 'Retur Penjualan',
         category: 'retur_penjualan',
@@ -1379,6 +1826,20 @@ export function getCoaTemplate(businessType: BusinessType, isPkp = true): Accoun
         normalBalance: 'debit',
         psakRef: 'PSAK 207',
         psakNote: 'Kerugian penurunan nilai persediaan akibat barang usang/rusak atau selisih stock opname',
+      },
+      {
+        code: '5-1600',
+        name: 'Beban Sewa Gudang, Cold Storage & Penyimpanan Stok',
+        category: 'hpp_produksi',
+        normalBalance: 'debit',
+        psakNote: 'Biaya sewa gudang penyimpanan atau pendingin yang terkait langsung dengan ketersediaan stok',
+      },
+      {
+        code: '5-1700',
+        name: 'Selisih Harga Beli & Kurs Pembelian Persediaan',
+        category: 'hpp_produksi',
+        normalBalance: 'debit',
+        psakNote: 'Selisih antara estimasi harga standar pembelian dengan tagihan akhir pemasok',
       },
     ];
     return sortAccounts([...base, ...specific]);
@@ -1505,6 +1966,20 @@ export function getCoaTemplate(businessType: BusinessType, isPkp = true): Accoun
       psakNote: 'Hasil penjualan limbah produksi bernilai jual atau produk sampingan pabrik',
     },
     {
+      code: '4-1500',
+      name: 'Pendapatan Penjualan Komponen & Semi-Finished',
+      category: 'pendapatan',
+      normalBalance: 'credit',
+      psakNote: 'Penjualan komponen setengah jadi atau suku cadang hasil produksi pabrik',
+    },
+    {
+      code: '4-1600',
+      name: 'Pendapatan Jasa Kalibrasi, Perakitan & Repair Produk',
+      category: 'pendapatan',
+      normalBalance: 'credit',
+      psakNote: 'Imbalan jasa perbaikan, modifikasi, atau kalibrasi produk milik pelanggan industri',
+    },
+    {
       code: '4-2100',
       name: 'Retur Penjualan Barang Jadi',
       category: 'retur_penjualan',
@@ -1589,12 +2064,26 @@ export function getCoaTemplate(businessType: BusinessType, isPkp = true): Accoun
       psakNote: 'Utilitas dan pemeliharaan lini pabrik sebagai bagian dari biaya konversi',
     },
     {
+      code: '5-2450',
+      name: 'Biaya Pengolahan Limbah Pabrik & Keselamatan Kerja (K3)',
+      category: 'hpp_produksi',
+      normalBalance: 'debit',
+      psakNote: 'Biaya pengelolaan limbah B3/IPAL, alat pelindung diri, dan perlengkapan keselamatan area produksi',
+    },
+    {
       code: '5-2500',
       name: 'Beban Penyusutan Mesin & Bangunan Pabrik',
       category: 'hpp_produksi',
       normalBalance: 'debit',
       psakRef: 'PSAK 207 / 216',
       psakNote: 'Penyusutan aset produksi yang dikapitalisasi ke biaya konversi persediaan (WIP/FG)',
+    },
+    {
+      code: '5-2550',
+      name: 'Biaya Kalibrasi Alat Ukur & Kontrol Kualitas (QC/QA)',
+      category: 'hpp_produksi',
+      normalBalance: 'debit',
+      psakNote: 'Biaya pengujian sampel bahan/produk jadi dan kalibrasi instrumen ukur standar pabrik',
     },
     {
       code: '5-2600',
@@ -1683,7 +2172,8 @@ export function createBlankClient(params: {
     directorName: params.directorName || 'Direktur Utama',
     consultantName: params.consultantName || 'Konsultan Keuangan',
     calkNotes:
-      'Laporan keuangan disusun berdasarkan Standar Akuntansi Keuangan Entitas Privat (SAK EP) / PSAK dengan dasar akrual dan biaya historis.',
+      'Laporan keuangan disusun berdasarkan Standar Akuntansi Keuangan Entitas Privat (SAK EP) dengan dasar akrual dan biaya historis.',
+    coaTemplateVersion: 4,
     accounts: getCoaTemplate(params.businessType, isPkp),
     journals: [],
     sales: [],
@@ -1693,7 +2183,10 @@ export function createBlankClient(params: {
     fixedAssets: [],
     inventoryItems: [],
     inventoryMovements: [],
+    stockOpnames: [],
     withholdingTaxes: [],
+    payrollEntries: [],
+    nominativeList: [],
     pphConfig: {
       scheme: isPkp ? 'pasal_31e' : 'pp_55_final',
       pph22Credit: 0,
@@ -1840,10 +2333,45 @@ export function createSampleClients(): ClientCompany[] {
       date: '2026-02-20',
       voucherNo: 'BKK/2026/02/014',
       vendorName: 'Restoran & Klien',
-      description: 'Jamuan Klien Tanpa Daftar Nominatif',
+      description: 'Jamuan Makan & Representasi Klien',
       expenseAccountCode: '6-1700',
       paymentAccountCode: '1-1100',
       amount: 6500000,
+    },
+  ];
+
+  dagangClient.nominativeList = [
+    {
+      id: 'nom_demo_1',
+      date: '2026-02-20',
+      category: 'entertainment',
+      accountCode: '6-1700',
+      placeAndType: 'Jamuan Makan Malam Bisnis — Restoran Nusantara Senayan',
+      address: 'Jl. Asia Afrika No. 8, Jakarta Pusat',
+      amount: 4000000,
+      recipientName: 'Ir. Gunawan Pratama',
+      recipientPosition: 'Direktur Pengadaan',
+      recipientCompany: 'PT Sentosa Retailindo',
+      businessType: 'Ritel & Distribusi',
+      recipientNpwp: '01.554.221.9-014.000',
+      hasProof: true,
+      notes: 'Pertemuan negosiasi kontrak distribusi Q2 2026 (tersedia kuitansi resmi)',
+    },
+    {
+      id: 'nom_demo_2',
+      date: '2026-02-12',
+      category: 'promosi',
+      accountCode: '6-1400',
+      placeAndType: 'Pemasangan Booth & Spanduk Pameran Niaga Jakarta',
+      address: 'JIExpo Kemayoran Hall B, Jakarta Utara',
+      amount: 3500000,
+      recipientName: 'PT Expo Media Nusantara',
+      recipientPosition: 'Event Organizer',
+      recipientCompany: 'PT Expo Media Nusantara',
+      businessType: 'Jasa Periklanan & Pameran',
+      recipientNpwp: '02.311.884.2-043.000',
+      hasProof: true,
+      notes: 'Bukti potong PPh 23 jasa EO telah diterbitkan',
     },
   ];
 
@@ -1907,6 +2435,65 @@ export function createSampleClients(): ClientCompany[] {
       status: 'disetor',
     },
   ];
+
+  const samplePayInputs = [
+    {
+      id: 'pay_demo_1',
+      periodMonth: '2026-01',
+      employeeName: 'Hendra Kusuma',
+      nikOrNpwp: '3174011205850002',
+      position: 'Direktur Utama',
+      ptkpStatus: 'K/2' as const,
+      hasNpwp: true,
+      basicSalary: 18_000_000,
+      allowances: 4_000_000,
+      overtime: 0,
+      bonusOrThr: 0,
+      bpjsCompanyAllowance: 650_000,
+      bpjsEmployeeDeduction: 450_000,
+    },
+    {
+      id: 'pay_demo_2',
+      periodMonth: '2026-01',
+      employeeName: 'Rina Marlina',
+      nikOrNpwp: '3174024808920007',
+      position: 'Manajer Keuangan',
+      ptkpStatus: 'TK/0' as const,
+      hasNpwp: true,
+      basicSalary: 11_000_000,
+      allowances: 2_000_000,
+      overtime: 500_000,
+      bonusOrThr: 0,
+      bpjsCompanyAllowance: 420_000,
+      bpjsEmployeeDeduction: 320_000,
+    },
+    {
+      id: 'pay_demo_3',
+      periodMonth: '2026-01',
+      employeeName: 'Dodi Pratama',
+      nikOrNpwp: '3174051903950004',
+      position: 'Supervisor Gudang & Logistik',
+      ptkpStatus: 'K/1' as const,
+      hasNpwp: true,
+      basicSalary: 7_500_000,
+      allowances: 1_250_000,
+      overtime: 750_000,
+      bonusOrThr: 0,
+      bpjsCompanyAllowance: 280_000,
+      bpjsEmployeeDeduction: 220_000,
+    },
+  ];
+  dagangClient.payrollEntries = samplePayInputs.map((item) => {
+    const calc = computeMonthlyPayrollTax(item);
+    return {
+      ...item,
+      grossTaxableIncome: calc.grossTaxableIncome,
+      terCategory: calc.terCategory,
+      terRatePercent: calc.terRatePercent,
+      pph21Amount: calc.pph21Amount,
+      netTakeHomePay: calc.netTakeHomePay,
+    };
+  });
 
   dagangClient.bankMutations = [
     {

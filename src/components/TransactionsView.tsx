@@ -1,5 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Lock, Plus, Search, Trash2, Wallet } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import {
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FileUp,
+  Lock,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
 import {
   ClientCompany,
   ExpenseRecord,
@@ -10,7 +23,8 @@ import {
 } from '../types/accounting';
 import { getDefaultPurchaseTargetAccount } from '../data/coaTemplates';
 import { computeIncomeStatement } from '../utils/accountingEngine';
-import { formatDateID, formatIDR, generateId, getDefaultTxDate } from '../utils/formatters';
+import { downloadImportTemplate } from '../utils/exportUtils';
+import { formatDateID, formatIDR, generateId, getDefaultTxDate, parseFlexibleNumber } from '../utils/formatters';
 
 type TransactionTab = 'penjualan' | 'pembelian' | 'biaya' | 'jurnal';
 
@@ -61,6 +75,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   // Inline settlement modal state
   const [settlingSale, setSettlingSale] = useState<SalesRecord | null>(null);
   const [settlingPurchase, setSettlingPurchase] = useState<PurchaseRecord | null>(null);
+  const [showReceivableModal, setShowReceivableModal] = useState(false);
+  const [receivableTarget, setReceivableTarget] = useState<string>('opening');
+  const [receivableCustomer, setReceivableCustomer] = useState('');
+  const [onlyUnpaidSales, setOnlyUnpaidSales] = useState(false);
   const [settleAccount, setSettleAccount] = useState('');
   const [settleDate, setSettleDate] = useState(defaultTxDate);
   const [settleAmount, setSettleAmount] = useState('');
@@ -208,6 +226,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     setPTargetAcc(matched || purchaseTargetAccounts[0]?.code || preferredTarget);
   }, [client.businessType, purchaseTargetAccounts]);
 
+  const [openImportStatus, setOpenImportStatus] = useState('');
+  const [openImportError, setOpenImportError] = useState('');
+
+  useEffect(() => {
+    setOpenImportStatus('');
+    setOpenImportError('');
+  }, [client.id]);
+
   useEffect(() => {
     setOpenDate(existingOpening?.date || `${client.fiscalYear}-01-01`);
     const map: Record<string, { debit: string; credit: string }> = {};
@@ -244,19 +270,39 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   );
 
   // AR / AP Aging Metrics
+  const unpaidSalesList = useMemo(
+    () =>
+      client.sales.filter((s) => {
+        const rem = Math.max(0, s.total - (s.paidAmount ?? (s.paymentAccountCode === '1-1300' ? 0 : s.total)));
+        return rem > 0;
+      }),
+    [client.sales]
+  );
+
+  const ledgerReceivableBalance = useMemo(() => {
+    let bal = 0;
+    for (const j of client.journals) {
+      if (j.date > endDate) continue;
+      for (const l of j.lines) {
+        if (l.accountCode === '1-1300') {
+          bal += l.debit - l.credit;
+        }
+      }
+    }
+    return bal;
+  }, [client.journals, endDate]);
+
   const arStats = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     let unpaid = 0;
     let overdue = 0;
-    for (const s of client.sales) {
+    for (const s of unpaidSalesList) {
       const rem = Math.max(0, s.total - (s.paidAmount ?? (s.paymentAccountCode === '1-1300' ? 0 : s.total)));
-      if (rem > 0) {
-        unpaid += rem;
-        if (s.dueDate && s.dueDate < today) overdue += rem;
-      }
+      unpaid += rem;
+      if (s.dueDate && s.dueDate < today) overdue += rem;
     }
     return { unpaid, overdue };
-  }, [client.sales]);
+  }, [unpaidSalesList]);
 
   const apStats = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
@@ -386,6 +432,95 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       }
     }
     onSaveOpeningBalances(openDate, numericMap);
+    setOpenImportError('');
+    setOpenImportStatus(`Saldo awal per ${formatDateID(openDate)} berhasil disimpan ke Jurnal & Buku Besar.`);
+  };
+
+  const handleImportOpeningFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setOpenImportError('');
+    setOpenImportStatus('');
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+      if (rows.length === 0) {
+        setOpenImportError('File kosong atau tidak memiliki baris data.');
+        return;
+      }
+
+      const pickField = (row: Record<string, unknown>, candidates: string[]): unknown => {
+        const keys = Object.keys(row);
+        for (const c of candidates) {
+          const found = keys.find((k) => k.trim().toLowerCase() === c.toLowerCase());
+          if (found !== undefined && row[found] !== '') return row[found];
+        }
+        return undefined;
+      };
+
+      const nextInputs: Record<string, { debit: string; credit: string }> = {};
+      const numericMap: Record<string, { debit: number; credit: number }> = {};
+      const unknownCodes: string[] = [];
+      const validCodes = new Set(client.accounts.map((a) => a.code));
+      let totD = 0;
+      let totC = 0;
+
+      for (const r of rows) {
+        const code = String(pickField(r, ['Kode_Akun', 'Kode', 'Akun', 'Account_Code']) || '').trim();
+        const debit = parseFlexibleNumber(pickField(r, ['Debit', 'Debet']));
+        const credit = parseFlexibleNumber(pickField(r, ['Kredit', 'Credit']));
+        if (!code || (debit === 0 && credit === 0)) continue;
+
+        if (!validCodes.has(code)) {
+          unknownCodes.push(code);
+        }
+
+        const prev = numericMap[code] || { debit: 0, credit: 0 };
+        const mergedD = prev.debit + debit;
+        const mergedC = prev.credit + credit;
+        numericMap[code] = { debit: mergedD, credit: mergedC };
+        nextInputs[code] = {
+          debit: mergedD > 0 ? String(mergedD) : '',
+          credit: mergedC > 0 ? String(mergedC) : '',
+        };
+        totD += debit;
+        totC += credit;
+      }
+
+      const count = Object.keys(numericMap).length;
+      if (count === 0) {
+        setOpenImportError(
+          'Tidak ditemukan baris valid. Pastikan file memiliki kolom Kode_Akun, Debit, dan Kredit.'
+        );
+        return;
+      }
+
+      setOpenInputs(nextInputs);
+
+      if (unknownCodes.length > 0) {
+        setOpenImportError(
+          `Kode akun berikut belum ada di Daftar Akun (COA) PT ini: ${unknownCodes.join(', ')}. Tambahkan akun di menu Daftar Akun (COA) atau perbaiki kodenya sebelum menyimpan.`
+        );
+        return;
+      }
+
+      if (totD > 0 && Math.abs(totD - totC) < 1) {
+        onSaveOpeningBalances(openDate, numericMap);
+        setOpenImportStatus(
+          `Berhasil mengimpor ${count} akun dari "${file.name}" (Total ${formatIDR(totD)}) dan langsung tersimpan ke Jurnal Saldo Awal.`
+        );
+      } else {
+        setOpenImportError(
+          `Data dari "${file.name}" (${count} akun) berhasil dimuat ke tabel, namun belum seimbang (Debit ${formatIDR(totD)} vs Kredit ${formatIDR(totC)}). Silakan sesuaikan angkanya lalu klik Simpan.`
+        );
+      }
+    } catch {
+      setOpenImportError('Gagal membaca file. Pastikan format .xlsx, .xls, atau .csv valid.');
+    }
   };
 
   const q = search.trim().toLowerCase();
@@ -401,11 +536,40 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               {client.isPkp ? 'PKP — Wajib Pungut PPN 11%' : 'Non-PKP — Tidak Pungut PPN'}
             </div>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Total Piutang Belum Lunas</div>
-            <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-              {formatIDR(arStats.unpaid)}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs text-slate-500">Total Piutang Belum Lunas</div>
+              <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                {formatIDR(arStats.unpaid > 0 ? arStats.unpaid : Math.max(0, ledgerReceivableBalance))}
+              </div>
+              {ledgerReceivableBalance !== arStats.unpaid && (
+                <div className="text-[11px] text-slate-500 font-mono">
+                  Saldo Akun 1-1300: {formatIDR(ledgerReceivableBalance)}
+                </div>
+              )}
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const firstUnpaid = unpaidSalesList[0];
+                if (firstUnpaid) {
+                  const rem = Math.max(0, firstUnpaid.total - (firstUnpaid.paidAmount ?? 0));
+                  setReceivableTarget(firstUnpaid.id);
+                  setSettleAmount(String(rem));
+                } else {
+                  setReceivableTarget('opening');
+                  setSettleAmount(ledgerReceivableBalance > 0 ? String(ledgerReceivableBalance) : '');
+                }
+                setReceivableCustomer('');
+                setSettleAccount(defaultBankCode);
+                setSettleError('');
+                setShowReceivableModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-navy-800 hover:bg-navy-900 text-xs font-medium text-white whitespace-nowrap shrink-0"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Pembayaran Piutang</span>
+            </button>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <div className="text-xs text-slate-500">Piutang Jatuh Tempo (Overdue)</div>
@@ -1048,10 +1212,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-base font-bold text-slate-900">
-                    Wizard Input Saldo Awal Neraca ({client.name})
+                    Wizard Input & Impor Saldo Awal Neraca ({client.name})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Masukkan saldo awal tiap akun neraca dalam satu tabel. Sistem memastikan total Debit dan Kredit seimbang sebelum disimpan.
+                    Isi manual di tabel atau impor langsung dari Excel/CSV. Total Debit dan Kredit harus seimbang sebelum disimpan.
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -1074,6 +1238,63 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Inline Excel / CSV Import Bar for Saldo Awal */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <FileSpreadsheet className="w-4 h-4 text-navy-700 shrink-0" />
+                  <span>
+                    Impor Massal Excel/CSV (<span className="font-mono text-slate-800">Kode_Akun, Nama_Akun_Opsional, Debit, Kredit</span>)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadImportTemplate('saldo_awal')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Unduh Template</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-900 text-xs font-medium text-white cursor-pointer whitespace-nowrap">
+                    <FileUp className="w-3.5 h-3.5" />
+                    <span>Impor Excel / CSV</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      onChange={handleImportOpeningFile}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenInputs({});
+                      setOpenImportStatus('');
+                      setOpenImportError('');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-600 whitespace-nowrap"
+                    title="Kosongkan angka di tabel input"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Tabel</span>
+                  </button>
+                </div>
+              </div>
+
+              {openImportStatus && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-emerald-900">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>{openImportStatus}</span>
+                </div>
+              )}
+
+              {openImportError && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-amber-900">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>{openImportError}</span>
+                </div>
+              )}
 
               <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-96">
                 <table className="w-full text-left border-collapse text-xs">
@@ -1204,15 +1425,30 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       {/* DATA TABLE SECTION */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nomor bukti, nama, atau keterangan..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:border-navy-700 focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nomor bukti, nama, atau keterangan..."
+                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:border-navy-700 focus:outline-none"
+              />
+            </div>
+            {mode === 'penjualan' && (
+              <button
+                type="button"
+                onClick={() => setOnlyUnpaidSales((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
+                  onlyUnpaidSales
+                    ? 'border-navy-700 bg-navy-50 text-navy-900'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Piutang Belum Lunas ({unpaidSalesList.length})
+              </button>
+            )}
           </div>
 
           {confirmClear ? (
@@ -1266,13 +1502,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {client.sales
-                  .filter(
-                    (s) =>
+                  .filter((s) => {
+                    const paid = s.paidAmount ?? (s.paymentAccountCode === '1-1300' ? 0 : s.total);
+                    const remaining = Math.max(0, s.total - paid);
+                    if (onlyUnpaidSales && remaining <= 0) return false;
+                    return (
                       !q ||
                       s.customerName.toLowerCase().includes(q) ||
                       s.invoiceNo.toLowerCase().includes(q) ||
                       s.description.toLowerCase().includes(q)
-                  )
+                    );
+                  })
                   .map((s) => {
                     const paid = s.paidAmount ?? (s.paymentAccountCode === '1-1300' ? 0 : s.total);
                     const remaining = Math.max(0, s.total - paid);
@@ -1569,13 +1809,68 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       </div>
 
       {/* Inline Settlement Modal for Piutang / Utang */}
-      {(settlingSale || settlingPurchase) && (
+      {(settlingSale || settlingPurchase || showReceivableModal) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <div className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-xl p-6 space-y-4">
             <h3 className="font-display text-base font-bold text-slate-900">
-              {settlingSale ? `Catat Pelunasan Piutang (${settlingSale.invoiceNo})` : `Catat Pembayaran Utang (${settlingPurchase?.invoiceNo})`}
+              {settlingSale
+                ? `Catat Pelunasan Piutang (${settlingSale.invoiceNo})`
+                : settlingPurchase
+                ? `Catat Pembayaran Utang (${settlingPurchase.invoiceNo})`
+                : 'Catat Pembayaran / Pelunasan Piutang'}
             </h3>
             <div className="space-y-3 text-xs">
+              {showReceivableModal && (
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Pilih Tagihan Piutang</label>
+                  <select
+                    value={receivableTarget}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReceivableTarget(val);
+                      setSettleError('');
+                      if (val === 'opening') {
+                        setSettleAmount(ledgerReceivableBalance > 0 ? String(ledgerReceivableBalance) : '');
+                      } else {
+                        const found = unpaidSalesList.find((s) => s.id === val);
+                        if (found) {
+                          const rem = Math.max(0, found.total - (found.paidAmount ?? 0));
+                          setSettleAmount(String(rem));
+                        }
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                  >
+                    {unpaidSalesList.map((s) => {
+                      const rem = Math.max(0, s.total - (s.paidAmount ?? 0));
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.invoiceNo} · {s.customerName} (Sisa {formatIDR(rem)})
+                        </option>
+                      );
+                    })}
+                    <option value="opening">
+                      Piutang Saldo Awal / Lainnya (Akun 1-1300)
+                    </option>
+                  </select>
+                </div>
+              )}
+
+              {showReceivableModal && receivableTarget === 'opening' && (
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Nama Pelanggan / Keterangan Pelunasan
+                  </label>
+                  <input
+                    type="text"
+                    value={receivableCustomer}
+                    onChange={(e) => setReceivableCustomer(e.target.value)}
+                    placeholder="Contoh: PT Mitra Abadi (Pelunasan Saldo Awal)"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Tanggal Transaksi</label>
                 <input
@@ -1612,10 +1907,18 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-right"
                 />
                 <div className="mt-1 text-[11px] text-slate-500 font-mono">
-                  Sisa tagihan: {formatIDR(
-                    settlingSale
-                      ? Math.max(0, settlingSale.total - (settlingSale.paidAmount ?? 0))
-                      : Math.max(0, (settlingPurchase?.total || 0) - (settlingPurchase?.paidAmount ?? 0))
+                  {settlingSale ? (
+                    <>Sisa tagihan: {formatIDR(Math.max(0, settlingSale.total - (settlingSale.paidAmount ?? 0)))}</>
+                  ) : settlingPurchase ? (
+                    <>Sisa tagihan: {formatIDR(Math.max(0, settlingPurchase.total - (settlingPurchase.paidAmount ?? 0)))}</>
+                  ) : receivableTarget !== 'opening' ? (
+                    (() => {
+                      const target = unpaidSalesList.find((s) => s.id === receivableTarget);
+                      const rem = target ? Math.max(0, target.total - (target.paidAmount ?? 0)) : 0;
+                      return <>Sisa tagihan faktur: {formatIDR(rem)}</>;
+                    })()
+                  ) : (
+                    <>Saldo Buku Besar 1-1300 saat ini: {formatIDR(ledgerReceivableBalance)}</>
                   )}
                 </div>
               </div>
@@ -1631,6 +1934,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 onClick={() => {
                   setSettlingSale(null);
                   setSettlingPurchase(null);
+                  setShowReceivableModal(false);
                   setSettleError('');
                 }}
                 className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
@@ -1641,24 +1945,57 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 type="button"
                 onClick={() => {
                   const amt = Number(settleAmount) || 0;
-                  const maxRem = settlingSale
-                    ? Math.max(0, settlingSale.total - (settlingSale.paidAmount ?? 0))
-                    : Math.max(0, (settlingPurchase?.total || 0) - (settlingPurchase?.paidAmount ?? 0));
                   if (amt <= 0) {
                     setSettleError('Nominal pelunasan harus lebih besar dari Rp 0.');
                     return;
                   }
-                  if (amt > maxRem) {
-                    setSettleError(`Nominal tidak boleh melebihi sisa tagihan (${formatIDR(maxRem)}).`);
-                    return;
-                  }
                   const chosenBank = settleAccount || defaultBankCode;
+
                   if (settlingSale) {
+                    const maxRem = Math.max(0, settlingSale.total - (settlingSale.paidAmount ?? 0));
+                    if (amt > maxRem) {
+                      setSettleError(`Nominal tidak boleh melebihi sisa tagihan (${formatIDR(maxRem)}).`);
+                      return;
+                    }
                     onSettleReceivable(settlingSale.id, chosenBank, settleDate, amt);
                     setSettlingSale(null);
                   } else if (settlingPurchase) {
+                    const maxRem = Math.max(0, settlingPurchase.total - (settlingPurchase.paidAmount ?? 0));
+                    if (amt > maxRem) {
+                      setSettleError(`Nominal tidak boleh melebihi sisa tagihan (${formatIDR(maxRem)}).`);
+                      return;
+                    }
                     onSettlePayable(settlingPurchase.id, chosenBank, settleDate, amt);
                     setSettlingPurchase(null);
+                  } else if (showReceivableModal) {
+                    if (receivableTarget === 'opening') {
+                      onAddManualJournal({
+                        id: generateId('jar'),
+                        date: settleDate,
+                        refNumber: `PEL/SA/${client.fiscalYear}/${String(client.journals.length + 1).padStart(3, '0')}`,
+                        description: `Pelunasan Piutang ${receivableCustomer.trim() || 'Saldo Awal'}`,
+                        sourceType: 'manual',
+                        createdAt: new Date().toISOString(),
+                        lines: [
+                          { id: generateId('jl'), accountCode: chosenBank, debit: amt, credit: 0 },
+                          { id: generateId('jl'), accountCode: '1-1300', debit: 0, credit: amt },
+                        ],
+                      });
+                      setShowReceivableModal(false);
+                    } else {
+                      const target = unpaidSalesList.find((s) => s.id === receivableTarget);
+                      if (!target) {
+                        setSettleError('Faktur piutang tidak ditemukan.');
+                        return;
+                      }
+                      const maxRem = Math.max(0, target.total - (target.paidAmount ?? 0));
+                      if (amt > maxRem) {
+                        setSettleError(`Nominal tidak boleh melebihi sisa tagihan (${formatIDR(maxRem)}).`);
+                        return;
+                      }
+                      onSettleReceivable(target.id, chosenBank, settleDate, amt);
+                      setShowReceivableModal(false);
+                    }
                   }
                 }}
                 className="px-4 py-2 rounded-lg bg-navy-800 hover:bg-navy-900 text-xs font-medium text-white"

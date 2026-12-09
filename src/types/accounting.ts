@@ -54,7 +54,8 @@ export type JournalSourceType =
   | 'reconciliation'
   | 'depreciation'
   | 'inventory_cogs'
-  | 'tax_potput';
+  | 'tax_potput'
+  | 'payroll_pph21';
 
 export interface JournalEntry {
   id: string;
@@ -113,6 +114,15 @@ export interface ExpenseRecord {
   amount: number;
 }
 
+export type BankMutationCategory =
+  | 'penjualan'
+  | 'hpp'
+  | 'transfer_bank'
+  | 'biaya'
+  | 'lainnya';
+
+export type BankMutationStatus = 'pending' | 'saved' | 'hold' | 'posted';
+
 export interface BankMutation {
   id: string;
   date: string;
@@ -121,7 +131,10 @@ export interface BankMutation {
   reference: string;
   type: 'credit' | 'debit'; // credit = uang masuk, debit = uang keluar
   amount: number;
+  txCategory?: BankMutationCategory;
   counterAccountCode?: string;
+  status?: BankMutationStatus;
+  holdReason?: string;
   postedJournalId?: string;
   reconciled: boolean;
 }
@@ -163,13 +176,38 @@ export interface InventoryMovement {
   id: string;
   date: string;
   itemId: string;
-  movementType: 'in' | 'out_sale' | 'out_production' | 'in_production';
+  movementType: 'in' | 'out_sale' | 'out_production' | 'in_production' | 'opname_adj';
   qty: number;
   unitCost: number;
   totalCost: number;
   reference: string;
   notes: string;
   postedJournalId?: string;
+}
+
+export interface StockOpnameLine {
+  itemId: string;
+  sku: string;
+  itemName: string;
+  unit: string;
+  systemQty: number;
+  physicalQty: number;
+  varianceQty: number;
+  unitCost: number;
+  varianceValue: number;
+  note?: string;
+}
+
+export interface StockOpnameRecord {
+  id: string;
+  date: string;
+  docNo: string;
+  picName: string;
+  notes?: string;
+  lines: StockOpnameLine[];
+  totalVarianceValue: number;
+  postedJournalId?: string;
+  createdAt?: string;
 }
 
 export interface WithholdingTaxRecord {
@@ -184,6 +222,41 @@ export interface WithholdingTaxRecord {
   taxAmount: number;
   status: 'terutang' | 'disetor';
   postedJournalId?: string;
+}
+
+export type PtkpStatus =
+  | 'TK/0'
+  | 'TK/1'
+  | 'TK/2'
+  | 'TK/3'
+  | 'K/0'
+  | 'K/1'
+  | 'K/2'
+  | 'K/3';
+
+export type TerCategory = 'A' | 'B' | 'C';
+
+export interface PayrollEmployeeRecord {
+  id: string;
+  periodMonth: string; // YYYY-MM
+  employeeName: string;
+  nikOrNpwp: string;
+  position: string;
+  ptkpStatus: PtkpStatus;
+  hasNpwp: boolean;
+  basicSalary: number;
+  allowances: number;
+  overtime: number;
+  bonusOrThr: number;
+  bpjsCompanyAllowance: number; // JKK/JKM/BPJS Kes ditanggung perusahaan (penambah bruto pajak)
+  bpjsEmployeeDeduction: number; // Potongan BPJS Kes + JHT + JP ditanggung karyawan
+  grossTaxableIncome: number; // Gaji + tunjangan + lembur + bonus + premi perusahaan
+  terCategory: TerCategory;
+  terRatePercent: number;
+  pph21Amount: number;
+  netTakeHomePay: number;
+  postedJournalId?: string;
+  syncedPotputId?: string;
 }
 
 export interface FiscalAdjustment {
@@ -204,12 +277,34 @@ export interface FiscalRowOverride {
   note?: string;
 }
 
+export type NominativeCategory = 'entertainment' | 'promosi';
+
+export interface NominativeExpenseRecord {
+  id: string;
+  date: string;
+  category: NominativeCategory;
+  accountCode: string; // e.g. '6-1700' Jamuan or '6-1600' Promosi
+  placeAndType: string; // Tempat & bentuk jamuan / Media promosi
+  address: string; // Alamat lokasi / penerima
+  amount: number;
+  recipientName: string;
+  recipientPosition: string;
+  recipientCompany: string;
+  businessType: string;
+  recipientNpwp: string;
+  hasProof: boolean; // Bukti potong / faktur / kuitansi sah
+  notes?: string;
+}
+
 export interface PphBadanConfig {
   scheme: PphTariffScheme;
   grossTurnoverOverride?: number;
   pph22Credit: number;
   pph23Credit: number;
   pph25Credit: number;
+  pph25IrregularIncome?: number; // Penghasilan tidak teratur dikurangkan dr dasar PPh 25
+  pph25LossCompensation?: number; // Kompensasi kerugian fiskal
+  pph25PriorYearMonths?: number; // Default 12 bulan
   autoLinkTaxCredits?: boolean;
   autoIncludeAssetFiscalDiff: boolean;
   autoLinkFiscalAdjustments?: boolean;
@@ -242,7 +337,9 @@ export interface ClientCompany {
   fiscalYear: string;
   directorName: string;
   consultantName: string;
+  logoDataUrl?: string;
   calkNotes?: string;
+  coaTemplateVersion?: number;
   accounts: Account[];
   journals: JournalEntry[];
   sales: SalesRecord[];
@@ -252,13 +349,17 @@ export interface ClientCompany {
   fixedAssets: FixedAsset[];
   inventoryItems: InventoryItem[];
   inventoryMovements: InventoryMovement[];
+  stockOpnames?: StockOpnameRecord[];
   withholdingTaxes: WithholdingTaxRecord[];
+  payrollEntries?: PayrollEmployeeRecord[];
+  nominativeList?: NominativeExpenseRecord[];
   pphConfig: PphBadanConfig;
   reconciliation: BankReconciliationDraft;
 }
 
 export type ActivePage =
   | 'dashboard'
+  | 'operasional'
   | 'penjualan'
   | 'pembelian'
   | 'biaya'
@@ -268,9 +369,11 @@ export type ActivePage =
   | 'laba-rugi'
   | 'neraca'
   | 'arus-kas'
+  | 'neraca-lajur'
   | 'buku-besar'
   | 'aset-tetap'
   | 'ppn-potput'
+  | 'pph-21'
   | 'pph-badan'
   | 'rekonsiliasi'
   | 'coa'

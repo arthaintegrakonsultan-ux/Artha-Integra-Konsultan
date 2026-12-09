@@ -105,169 +105,243 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
-      {/* Printable Financial Sheet */}
+      {/* Printable Financial Sheet (SAK EP) */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 lg:p-10 print-sheet">
         {/* Letterhead / Kop Laporan Keuangan PT */}
-        <div className="border-b-2 border-navy-900 pb-4 mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="text-xs font-medium text-slate-500">
-              {BUSINESS_TYPE_LABELS[client.businessType]} · NPWP {client.npwp}
+        <div className="border-b-2 border-navy-900 pb-4 mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            {client.logoDataUrl && (
+              <img
+                src={client.logoDataUrl}
+                alt={`Logo ${client.name}`}
+                referrerPolicy="no-referrer"
+                className="h-14 w-auto max-w-[150px] object-contain shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-500">
+                {BUSINESS_TYPE_LABELS[client.businessType]} · {client.isPkp ? 'PKP' : 'Non-PKP'} · NPWP {client.npwp}
+              </div>
+              <h2 className="font-display text-xl font-bold text-slate-900 mt-0.5 uppercase tracking-tight">
+                {client.name}
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">{client.address}</p>
             </div>
-            <h2 className="font-display text-xl font-bold text-slate-900 mt-0.5">
-              {client.name}
-            </h2>
-            <p className="text-xs text-slate-600 mt-0.5">{client.address}</p>
           </div>
           <div className="text-right">
-            <div className="font-display text-base font-bold text-slate-900">
+            <div className="font-display text-base font-bold text-navy-900 uppercase tracking-tight">
               {mode === 'laba-rugi' && 'LAPORAN LABA RUGI'}
-              {mode === 'neraca' && 'LAPORAN POSISI KEUANGAN (NERACA)'}
+              {mode === 'neraca' && 'LAPORAN POSISI KEUANGAN'}
               {mode === 'buku-besar' && 'BUKU BESAR AKUNTANSI'}
             </div>
-            <div className="text-xs text-slate-600 mt-0.5 font-mono">
+            <div className="text-xs text-slate-700 mt-0.5 font-mono font-medium">
               {mode === 'neraca'
-                ? `Per Tanggal ${formatDateID(endDate)}`
-                : `Periode ${formatDateID(startDate)} s/d ${formatDateID(endDate)}`}
+                ? `Per ${formatDateID(endDate)}`
+                : `Untuk Periode yang Berakhir ${formatDateID(endDate)}`}
             </div>
+            {mode !== 'buku-besar' && (
+              <div className="text-[11px] text-slate-500 mt-0.5 italic">
+                Disusun sesuai SAK EP · (Dinyatakan dalam Rupiah penuh)
+              </div>
+            )}
           </div>
         </div>
 
-        {/* LABA RUGI */}
+        {/* LABA RUGI — FORMAT SAK EP */}
         {mode === 'laba-rugi' && (
-          <div className="space-y-6 text-sm max-w-4xl">
-            {/* Pendapatan */}
-            <div>
-              <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                PENDAPATAN USAHA
-              </h3>
-              <div className="divide-y divide-slate-100">
-                {filterNonZero(income.revenues).map((r) => (
-                  <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                    <span className="text-slate-700">
-                      <span className="font-mono text-xs text-slate-400 mr-2.5">{r.account.code}</span>
-                      {r.account.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                  </div>
-                ))}
-                {filterNonZero(income.salesReturns).map((r) => (
-                  <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                    <span className="text-slate-700">
-                      <span className="font-mono text-xs text-slate-400 mr-2.5">{r.account.code}</span>
-                      {r.account.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-red-700">{formatIDR(-r.amount)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                <span>Pendapatan Bersih</span>
-                <span className="font-mono tabular-nums">{formatIDR(income.netRevenue)}</span>
-              </div>
-            </div>
+          <div className="max-w-4xl mx-auto">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[13px] text-slate-900">
+                <thead>
+                  <tr className="border-t-2 border-b-2 border-navy-900 bg-slate-50 text-xs font-bold uppercase text-slate-700">
+                    <th className="py-2.5 px-3 text-left">Uraian / Pos Laba Rugi</th>
+                    <th className="py-2.5 px-3 text-center w-20">Catatan</th>
+                    <th className="py-2.5 px-3 text-right w-48">
+                      {formatDateID(startDate)} – {formatDateID(endDate)}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {/* PENDAPATAN */}
+                  <tr>
+                    <td colSpan={3} className="pt-4 pb-1.5 px-3 font-display text-xs font-bold uppercase tracking-wide text-navy-900">
+                      PENDAPATAN
+                    </td>
+                  </tr>
+                  {filterNonZero(income.revenues).map((r) => (
+                    <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-2 px-3 pl-6 text-slate-700">
+                        <span className="font-mono text-[11px] text-slate-400 mr-2">{r.account.code}</span>
+                        {r.account.name}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4a</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatIDR(r.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                  {filterNonZero(income.salesReturns).map((r) => (
+                    <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-2 px-3 pl-6 text-slate-700">
+                        <span className="font-mono text-[11px] text-slate-400 mr-2">{r.account.code}</span>
+                        {r.account.name}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4a</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                        {formatIDR(-r.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="border-t border-slate-400 bg-slate-50/70 font-semibold">
+                    <td className="py-2.5 px-3 text-slate-900">Pendapatan Neto</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-xs text-slate-500">4a</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                      {formatIDR(income.netRevenue)}
+                    </td>
+                  </tr>
 
-            {/* HPP / Beban Pokok */}
-            <div>
-              <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                {client.businessType === 'jasa'
-                  ? 'BEBAN POKOK JASA'
-                  : client.businessType === 'manufaktur'
-                  ? 'HARGA POKOK PRODUKSI & PENJUALAN (HPP)'
-                  : 'HARGA POKOK PENJUALAN (HPP)'}
-              </h3>
-              <div className="divide-y divide-slate-100">
-                {filterNonZero(income.cogsItems).map((r) => (
-                  <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                    <span className="text-slate-700">
-                      <span className="font-mono text-xs text-slate-400 mr-2.5">{r.account.code}</span>
-                      {r.account.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                  </div>
-                ))}
-                {filterNonZero(income.cogsItems).length === 0 && (
-                  <div className="py-2 text-xs text-slate-400">Tidak ada saldo HPP pada periode ini</div>
-                )}
-              </div>
-              <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                <span>Total Beban Pokok / HPP</span>
-                <span className="font-mono tabular-nums">{formatIDR(income.totalCogs)}</span>
-              </div>
-              <div className="py-2.5 px-3 bg-slate-50 rounded-lg flex items-center justify-between font-bold text-slate-900 mt-1">
-                <span>LABA KOTOR</span>
-                <span className="font-mono tabular-nums">{formatIDR(income.grossProfit)}</span>
-              </div>
-            </div>
+                  {/* BEBAN POKOK PENJUALAN */}
+                  <tr>
+                    <td colSpan={3} className="pt-5 pb-1.5 px-3 font-display text-xs font-bold uppercase tracking-wide text-navy-900">
+                      {client.businessType === 'jasa'
+                        ? 'BEBAN POKOK PENDAPATAN JASA'
+                        : 'BEBAN POKOK PENJUALAN'}
+                    </td>
+                  </tr>
+                  {filterNonZero(income.cogsItems).map((r) => (
+                    <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-2 px-3 pl-6 text-slate-700">
+                        <span className="font-mono text-[11px] text-slate-400 mr-2">{r.account.code}</span>
+                        {r.account.name}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4b</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                        {formatIDR(-r.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                  {filterNonZero(income.cogsItems).length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="py-2 px-3 pl-6 text-xs text-slate-400 italic">
+                        Tidak ada mutasi beban pokok pada periode ini
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="border-t border-slate-400 font-semibold">
+                    <td className="py-2 px-3 text-slate-900">Jumlah Beban Pokok Penjualan</td>
+                    <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4b</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                      {formatIDR(-income.totalCogs)}
+                    </td>
+                  </tr>
+                  <tr className="border-t border-b border-slate-500 bg-slate-100/80 font-bold text-slate-950">
+                    <td className="py-2.5 px-3">LABA BRUTO</td>
+                    <td className="py-2.5 px-3" />
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {formatIDR(income.grossProfit)}
+                    </td>
+                  </tr>
 
-            {/* Beban Operasional */}
-            <div>
-              <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                BEBAN OPERASIONAL
-              </h3>
-              <div className="divide-y divide-slate-100">
-                {filterNonZero(income.operatingExpenses).map((r) => (
-                  <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                    <span className="text-slate-700">
-                      <span className="font-mono text-xs text-slate-400 mr-2.5">{r.account.code}</span>
-                      {r.account.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                  </div>
-                ))}
-                {filterNonZero(income.operatingExpenses).length === 0 && (
-                  <div className="py-2 text-xs text-slate-400">Tidak ada beban operasional pada periode ini</div>
-                )}
-              </div>
-              <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                <span>Total Beban Operasional</span>
-                <span className="font-mono tabular-nums">{formatIDR(income.totalOperatingExpenses)}</span>
-              </div>
-              <div className="py-2.5 px-3 bg-slate-50 rounded-lg flex items-center justify-between font-bold text-slate-900 mt-1">
-                <span>LABA OPERASIONAL</span>
-                <span className="font-mono tabular-nums">{formatIDR(income.operatingProfit)}</span>
-              </div>
-            </div>
+                  {/* BEBAN USAHA */}
+                  <tr>
+                    <td colSpan={3} className="pt-5 pb-1.5 px-3 font-display text-xs font-bold uppercase tracking-wide text-navy-900">
+                      BEBAN USAHA (OPERASIONAL)
+                    </td>
+                  </tr>
+                  {filterNonZero(income.operatingExpenses).map((r) => (
+                    <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-2 px-3 pl-6 text-slate-700">
+                        <span className="font-mono text-[11px] text-slate-400 mr-2">{r.account.code}</span>
+                        {r.account.name}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4c</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                        {formatIDR(-r.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                  {filterNonZero(income.operatingExpenses).length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="py-2 px-3 pl-6 text-xs text-slate-400 italic">
+                        Tidak ada beban usaha pada periode ini
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="border-t border-slate-400 font-semibold">
+                    <td className="py-2 px-3 text-slate-900">Jumlah Beban Usaha</td>
+                    <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4c</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                      {formatIDR(-income.totalOperatingExpenses)}
+                    </td>
+                  </tr>
+                  <tr className="border-t border-b border-slate-500 bg-slate-100/80 font-bold text-slate-950">
+                    <td className="py-2.5 px-3">LABA USAHA</td>
+                    <td className="py-2.5 px-3" />
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {formatIDR(income.operatingProfit)}
+                    </td>
+                  </tr>
 
-            {/* Pendapatan & Beban Lain-Lain */}
-            <div>
-              <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                PENDAPATAN & BEBAN LAIN-LAIN
-              </h3>
-              <div className="divide-y divide-slate-100">
-                {filterNonZero(income.otherIncomes).map((r) => (
-                  <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                    <span className="text-slate-700">
-                      <span className="font-mono text-xs text-slate-400 mr-2.5">{r.account.code}</span>
-                      {r.account.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-emerald-700">{formatIDR(r.amount)}</span>
-                  </div>
-                ))}
-                {filterNonZero(income.otherExpenses).map((r) => (
-                  <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                    <span className="text-slate-700">
-                      <span className="font-mono text-xs text-slate-400 mr-2.5">{r.account.code}</span>
-                      {r.account.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-red-700">{formatIDR(-r.amount)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="py-3.5 px-4 bg-navy-900 text-white rounded-lg flex items-center justify-between font-bold text-base mt-3">
-                <span>LABA (RUGI) BERSIH SEBELUM PAJAK</span>
-                <span className="font-mono tabular-nums">{formatIDR(income.profitBeforeTax)}</span>
-              </div>
+                  {/* PENGHASILAN & BEBAN LAIN-LAIN */}
+                  <tr>
+                    <td colSpan={3} className="pt-5 pb-1.5 px-3 font-display text-xs font-bold uppercase tracking-wide text-navy-900">
+                      PENGHASILAN (BEBAN) LAIN-LAIN
+                    </td>
+                  </tr>
+                  {filterNonZero(income.otherIncomes).map((r) => (
+                    <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-2 px-3 pl-6 text-slate-700">
+                        <span className="font-mono text-[11px] text-slate-400 mr-2">{r.account.code}</span>
+                        {r.account.name}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4d</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700">
+                        {formatIDR(r.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                  {filterNonZero(income.otherExpenses).map((r) => (
+                    <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-2 px-3 pl-6 text-slate-700">
+                        <span className="font-mono text-[11px] text-slate-400 mr-2">{r.account.code}</span>
+                        {r.account.name}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-slate-500">4d</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                        {formatIDR(-r.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                  {filterNonZero(income.otherIncomes).length === 0 &&
+                    filterNonZero(income.otherExpenses).length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="py-2 px-3 pl-6 text-xs text-slate-400 italic">
+                          Tidak ada penghasilan atau beban lain-lain
+                        </td>
+                      </tr>
+                    )}
+
+                  {/* GRAND TOTAL */}
+                  <tr className="border-t-2 border-navy-900 border-b-4 border-double bg-navy-900 text-white font-bold text-sm">
+                    <td className="py-3 px-3">LABA (RUGI) SEBELUM PAJAK PENGHASILAN</td>
+                    <td className="py-3 px-3" />
+                    <td className="py-3 px-3 text-right font-mono tabular-nums">
+                      {formatIDR(income.profitBeforeTax)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
         )}
 
-        {/* NERACA */}
+        {/* LAPORAN POSISI KEUANGAN (NERACA) — FORMAT SAK EP */}
         {mode === 'neraca' && (
           <div className="space-y-6">
             {/* Balance verification strip */}
-            <div className="flex items-center justify-between px-4 py-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+            <div className="flex items-center justify-between px-4 py-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs no-print">
               <span className="text-slate-600">
-                Verifikasi Persamaan Akuntansi (Aset = Liabilitas + Ekuitas)
+                Verifikasi Persamaan Akuntansi SAK EP (Aset = Liabilitas + Ekuitas)
               </span>
               {balance.isBalanced ? (
                 <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
@@ -282,144 +356,208 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 text-sm">
-              {/* AKTIVA / ASET */}
-              <div className="space-y-5">
-                <div>
-                  <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                    ASET LANCAR
-                  </h3>
-                  <div className="divide-y divide-slate-100">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+              {/* SISI ASET */}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[13px] text-slate-900">
+                  <thead>
+                    <tr className="border-t-2 border-b-2 border-navy-900 bg-slate-50 text-xs font-bold uppercase text-slate-700">
+                      <th className="py-2.5 px-3 text-left">ASET</th>
+                      <th className="py-2.5 px-2 text-center w-16">Catatan</th>
+                      <th className="py-2.5 px-3 text-right w-40">{formatDateID(endDate)}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td colSpan={3} className="pt-3.5 pb-1 px-3 font-display text-xs font-bold uppercase text-navy-900">
+                        ASET LANCAR
+                      </td>
+                    </tr>
                     {filterNonZero(balance.currentAssets).map((r) => (
-                      <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                        <span className="text-slate-700">
-                          <span className="font-mono text-xs text-slate-400 mr-2">{r.account.code}</span>
+                      <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                        <td className="py-1.5 px-3 pl-5 text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400 mr-1.5">{r.account.code}</span>
                           {r.account.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                      </div>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">
+                          {r.account.code.startsWith('1-13')
+                            ? '3b'
+                            : r.account.code.startsWith('1-14')
+                            ? '3c'
+                            : '3a'}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                          {formatIDR(r.amount)}
+                        </td>
+                      </tr>
                     ))}
-                  </div>
-                  <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                    <span>Total Aset Lancar</span>
-                    <span className="font-mono tabular-nums">{formatIDR(balance.totalCurrentAssets)}</span>
-                  </div>
-                </div>
+                    <tr className="border-t border-slate-400 bg-slate-50 font-semibold">
+                      <td className="py-2 px-3 text-slate-900">Jumlah Aset Lancar</td>
+                      <td className="py-2 px-2" />
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatIDR(balance.totalCurrentAssets)}
+                      </td>
+                    </tr>
 
-                <div>
-                  <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                    ASET TIDAK LANCAR / ASET TETAP
-                  </h3>
-                  <div className="divide-y divide-slate-100">
+                    <tr>
+                      <td colSpan={3} className="pt-5 pb-1 px-3 font-display text-xs font-bold uppercase text-navy-900">
+                        ASET TIDAK LANCAR
+                      </td>
+                    </tr>
                     {filterNonZero(balance.fixedAssets).map((r) => (
-                      <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                        <span className="text-slate-700">
-                          <span className="font-mono text-xs text-slate-400 mr-2">{r.account.code}</span>
+                      <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                        <td className="py-1.5 px-3 pl-5 text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400 mr-1.5">{r.account.code}</span>
                           {r.account.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                      </div>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">3d</td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                          {formatIDR(r.amount)}
+                        </td>
+                      </tr>
                     ))}
                     {filterNonZero(balance.accumulatedDepreciation).map((r) => (
-                      <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                        <span className="text-slate-700">
-                          <span className="font-mono text-xs text-slate-400 mr-2">{r.account.code}</span>
+                      <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                        <td className="py-1.5 px-3 pl-5 text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400 mr-1.5">{r.account.code}</span>
                           {r.account.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-red-700">{formatIDR(-r.amount)}</span>
-                      </div>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">3d</td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-red-700">
+                          {formatIDR(-r.amount)}
+                        </td>
+                      </tr>
                     ))}
-                  </div>
-                  <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                    <span>Nilai Buku Aset Tetap</span>
-                    <span className="font-mono tabular-nums">{formatIDR(balance.totalFixedAssetsNet)}</span>
-                  </div>
-                </div>
+                    <tr className="border-t border-slate-400 bg-slate-50 font-semibold">
+                      <td className="py-2 px-3 text-slate-900">Jumlah Aset Tidak Lancar (Neto)</td>
+                      <td className="py-2 px-2 text-center font-mono text-[11px] text-slate-500">3d</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatIDR(balance.totalFixedAssetsNet)}
+                      </td>
+                    </tr>
 
-                <div className="py-3 px-4 bg-navy-900 text-white rounded-lg flex items-center justify-between font-bold">
-                  <span>TOTAL ASET</span>
-                  <span className="font-mono tabular-nums">{formatIDR(balance.totalAssets)}</span>
-                </div>
+                    <tr className="border-t-2 border-navy-900 border-b-4 border-double bg-navy-900 text-white font-bold">
+                      <td className="py-3 px-3">JUMLAH ASET</td>
+                      <td className="py-3 px-2" />
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {formatIDR(balance.totalAssets)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
 
-              {/* PASIVA / LIABILITAS & EKUITAS */}
-              <div className="space-y-5">
-                <div>
-                  <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                    LIABILITAS JANGKA PENDEK
-                  </h3>
-                  <div className="divide-y divide-slate-100">
+              {/* SISI LIABILITAS DAN EKUITAS */}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[13px] text-slate-900">
+                  <thead>
+                    <tr className="border-t-2 border-b-2 border-navy-900 bg-slate-50 text-xs font-bold uppercase text-slate-700">
+                      <th className="py-2.5 px-3 text-left">LIABILITAS DAN EKUITAS</th>
+                      <th className="py-2.5 px-2 text-center w-16">Catatan</th>
+                      <th className="py-2.5 px-3 text-right w-40">{formatDateID(endDate)}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td colSpan={3} className="pt-3.5 pb-1 px-3 font-display text-xs font-bold uppercase text-navy-900">
+                        LIABILITAS JANGKA PENDEK
+                      </td>
+                    </tr>
                     {filterNonZero(balance.shortTermLiabilities).map((r) => (
-                      <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                        <span className="text-slate-700">
-                          <span className="font-mono text-xs text-slate-400 mr-2">{r.account.code}</span>
+                      <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                        <td className="py-1.5 px-3 pl-5 text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400 mr-1.5">{r.account.code}</span>
                           {r.account.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                      </div>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">3e</td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                          {formatIDR(r.amount)}
+                        </td>
+                      </tr>
                     ))}
-                  </div>
-                  <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                    <span>Total Liabilitas Jangka Pendek</span>
-                    <span className="font-mono tabular-nums">{formatIDR(balance.totalShortTermLiabilities)}</span>
-                  </div>
-                </div>
+                    <tr className="border-t border-slate-400 bg-slate-50 font-semibold">
+                      <td className="py-2 px-3 text-slate-900">Jumlah Liabilitas Jangka Pendek</td>
+                      <td className="py-2 px-2" />
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatIDR(balance.totalShortTermLiabilities)}
+                      </td>
+                    </tr>
 
-                <div>
-                  <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                    LIABILITAS JANGKA PANJANG
-                  </h3>
-                  <div className="divide-y divide-slate-100">
+                    <tr>
+                      <td colSpan={3} className="pt-5 pb-1 px-3 font-display text-xs font-bold uppercase text-navy-900">
+                        LIABILITAS JANGKA PANJANG
+                      </td>
+                    </tr>
                     {filterNonZero(balance.longTermLiabilities).map((r) => (
-                      <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                        <span className="text-slate-700">
-                          <span className="font-mono text-xs text-slate-400 mr-2">{r.account.code}</span>
+                      <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                        <td className="py-1.5 px-3 pl-5 text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400 mr-1.5">{r.account.code}</span>
                           {r.account.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                      </div>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">3e</td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                          {formatIDR(r.amount)}
+                        </td>
+                      </tr>
                     ))}
                     {filterNonZero(balance.longTermLiabilities).length === 0 && (
-                      <div className="py-2 text-xs text-slate-400">Tidak ada liabilitas jangka panjang</div>
+                      <tr>
+                        <td colSpan={3} className="py-1.5 px-3 pl-5 text-xs text-slate-400 italic">
+                          Tidak ada liabilitas jangka panjang
+                        </td>
+                      </tr>
                     )}
-                  </div>
-                  <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                    <span>Total Liabilitas</span>
-                    <span className="font-mono tabular-nums">{formatIDR(balance.totalLiabilities)}</span>
-                  </div>
-                </div>
+                    <tr className="border-t border-slate-400 bg-slate-50 font-semibold">
+                      <td className="py-2 px-3 text-slate-900">Jumlah Liabilitas</td>
+                      <td className="py-2 px-2" />
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatIDR(balance.totalLiabilities)}
+                      </td>
+                    </tr>
 
-                <div>
-                  <h3 className="font-display text-xs font-bold text-slate-900 pb-2 border-b border-slate-200">
-                    EKUITAS
-                  </h3>
-                  <div className="divide-y divide-slate-100">
+                    <tr>
+                      <td colSpan={3} className="pt-5 pb-1 px-3 font-display text-xs font-bold uppercase text-navy-900">
+                        EKUITAS
+                      </td>
+                    </tr>
                     {filterNonZero(balance.equityAccounts).map((r) => (
-                      <div key={r.account.code} className="py-2 flex items-center justify-between gap-4">
-                        <span className="text-slate-700">
-                          <span className="font-mono text-xs text-slate-400 mr-2">{r.account.code}</span>
+                      <tr key={r.account.code} className="border-b border-slate-100 hover:bg-slate-50/70">
+                        <td className="py-1.5 px-3 pl-5 text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400 mr-1.5">{r.account.code}</span>
                           {r.account.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-900">{formatIDR(r.amount)}</span>
-                      </div>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">3f</td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                          {formatIDR(r.amount)}
+                        </td>
+                      </tr>
                     ))}
-                    <div className="py-2 flex items-center justify-between gap-4">
-                      <span className="text-slate-700 font-medium">Laba (Rugi) Periode Berjalan</span>
-                      <span className="font-mono tabular-nums text-slate-900">
+                    <tr className="border-b border-slate-100 hover:bg-slate-50/70">
+                      <td className="py-1.5 px-3 pl-5 text-slate-800 font-medium">
+                        Saldo Laba — Tahun Berjalan
+                      </td>
+                      <td className="py-1.5 px-2 text-center font-mono text-[11px] text-slate-500">3f</td>
+                      <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-900">
                         {formatIDR(balance.currentPeriodNetIncome)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="py-2.5 border-t border-slate-300 flex items-center justify-between font-semibold text-slate-900">
-                    <span>Total Ekuitas</span>
-                    <span className="font-mono tabular-nums">{formatIDR(balance.totalEquity)}</span>
-                  </div>
-                </div>
+                      </td>
+                    </tr>
+                    <tr className="border-t border-slate-400 bg-slate-50 font-semibold">
+                      <td className="py-2 px-3 text-slate-900">Jumlah Ekuitas</td>
+                      <td className="py-2 px-2" />
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatIDR(balance.totalEquity)}
+                      </td>
+                    </tr>
 
-                <div className="py-3 px-4 bg-navy-900 text-white rounded-lg flex items-center justify-between font-bold">
-                  <span>TOTAL LIABILITAS & EKUITAS</span>
-                  <span className="font-mono tabular-nums">{formatIDR(balance.totalLiabilitiesAndEquity)}</span>
-                </div>
+                    <tr className="border-t-2 border-navy-900 border-b-4 border-double bg-navy-900 text-white font-bold">
+                      <td className="py-3 px-3">JUMLAH LIABILITAS DAN EKUITAS</td>
+                      <td className="py-3 px-2" />
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {formatIDR(balance.totalLiabilitiesAndEquity)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>

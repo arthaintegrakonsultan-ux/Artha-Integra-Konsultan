@@ -7,6 +7,39 @@ export interface ParsedBankParseResult {
   mutations: BankMutation[];
 }
 
+function inferMutationCategory(
+  description: string,
+  type: 'credit' | 'debit'
+): BankMutation['txCategory'] {
+  const d = description.toLowerCase();
+  if (
+    d.includes('pindah buku') ||
+    d.includes('overbooking') ||
+    d.includes('antar rekening') ||
+    d.includes('transfer bank') ||
+    d.includes('setor tunai')
+  ) {
+    return 'transfer_bank';
+  }
+  if (type === 'credit') {
+    if (d.includes('penjualan') || d.includes('invoice') || d.includes('pelanggan') || d.includes('piutang')) {
+      return 'penjualan';
+    }
+    return 'penjualan';
+  }
+  if (
+    d.includes('hpp') ||
+    d.includes('pembelian') ||
+    d.includes('supplier') ||
+    d.includes('bahan baku') ||
+    d.includes('stok') ||
+    d.includes('persediaan')
+  ) {
+    return 'hpp';
+  }
+  return 'biaya';
+}
+
 export async function parseBankStatementFile(
   file: File,
   bankAccountCode: string,
@@ -128,6 +161,8 @@ export async function parseBankStatementFile(
       type,
       amount,
       reconciled: false,
+      txCategory: inferMutationCategory(rawDesc, type),
+      status: 'pending',
     });
   }
 

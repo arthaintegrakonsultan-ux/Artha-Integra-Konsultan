@@ -23,6 +23,8 @@ import {
   JournalLine,
   PurchaseRecord,
   SalesRecord,
+  StockOpnameLine,
+  StockOpnameRecord,
   TaxAssetGroup,
   WithholdingTaxRecord,
 } from '../types/accounting';
@@ -39,11 +41,22 @@ import {
   parseFlexibleNumber,
 } from '../utils/formatters';
 
+export interface ArApImportRow {
+  date: string;
+  invoiceNo: string;
+  counterpartyName: string;
+  amount: number;
+  cashBankAccountCode: string;
+  note: string;
+}
+
 interface ImportExportViewProps {
   client: ClientCompany;
   allClients: ClientCompany[];
   onImportSales: (records: SalesRecord[]) => void;
   onImportPurchases: (records: PurchaseRecord[]) => void;
+  onImportReceivablePayments: (rows: ArApImportRow[]) => { matched: number; manual: number };
+  onImportPayablePayments: (rows: ArApImportRow[]) => { matched: number; manual: number };
   onImportExpenses: (records: ExpenseRecord[]) => void;
   onImportMutations: (records: BankMutation[]) => void;
   onImportJournals: (entries: JournalEntry[]) => void;
@@ -52,6 +65,7 @@ interface ImportExportViewProps {
     balances: Record<string, { debit: number; credit: number }>
   ) => void;
   onImportInventory: (items: InventoryItem[]) => void;
+  onRecordStockOpname: (opname: StockOpnameRecord, postJournal: boolean) => void;
   onImportFixedAssets: (assets: FixedAsset[]) => void;
   onImportWithholdingTaxes: (records: WithholdingTaxRecord[], postJournal: boolean) => void;
   onImportAccounts: (accounts: Account[]) => void;
@@ -71,6 +85,16 @@ const IMPORT_OPTIONS: { id: ImportModuleType; label: string; hint: string }[] = 
     id: 'pembelian',
     label: 'Pembelian',
     hint: 'Kolom: Tanggal, No_Faktur, Supplier, Keterangan, DPP, PPN_11_Persen, Akun_Pembayaran',
+  },
+  {
+    id: 'penerimaan_piutang',
+    label: 'Penerimaan Piutang',
+    hint: 'Kolom: Tanggal, No_Faktur, Pelanggan, Nominal_Bayar, Akun_Kas_Bank, Keterangan',
+  },
+  {
+    id: 'pembayaran_hutang',
+    label: 'Pembayaran Hutang',
+    hint: 'Kolom: Tanggal, No_Faktur, Supplier, Nominal_Bayar, Akun_Kas_Bank, Keterangan',
   },
   {
     id: 'biaya',
@@ -98,6 +122,11 @@ const IMPORT_OPTIONS: { id: ImportModuleType; label: string; hint: string }[] = 
     hint: 'Kolom: SKU, Nama_Barang, Satuan, Tipe_Stok (barang_dagang/bahan_baku/wip/barang_jadi), Qty_Awal, Harga_Rata_Per_Unit',
   },
   {
+    id: 'stock_opname',
+    label: 'Stock Opname',
+    hint: 'Kolom: SKU, Nama_Barang, Qty_Fisik, Catatan (Menyesuaikan stok fisik & membuat jurnal selisih)',
+  },
+  {
     id: 'aset_tetap',
     label: 'Aset Tetap',
     hint: 'Kolom: Kode_Aset, Nama_Aset, Tanggal_Perolehan, Harga_Perolehan, Nilai_Residu, Umur_Komersial_Thn, Metode_Komersial, Kelompok_Fiskal, Metode_Fiskal',
@@ -110,7 +139,7 @@ const IMPORT_OPTIONS: { id: ImportModuleType; label: string; hint: string }[] = 
   {
     id: 'coa',
     label: 'Daftar Akun (COA)',
-    hint: 'Kolom: Kode_Akun, Nama_Akun, Kategori, Saldo_Normal (debit/credit), Akun_Bank (YA/TIDAK), Referensi_PSAK (opsional)',
+    hint: 'Kolom: Kode_Akun, Nama_Akun, Kategori, Saldo_Normal (debit/credit), Akun_Bank (YA/TIDAK), Keterangan (opsional)',
   },
 ];
 
@@ -169,11 +198,14 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
   allClients,
   onImportSales,
   onImportPurchases,
+  onImportReceivablePayments,
+  onImportPayablePayments,
   onImportExpenses,
   onImportMutations,
   onImportJournals,
   onSaveOpeningBalances,
   onImportInventory,
+  onRecordStockOpname,
   onImportFixedAssets,
   onImportWithholdingTaxes,
   onImportAccounts,
@@ -189,6 +221,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [openingBalanceDate, setOpeningBalanceDate] = useState<string>(`${client.fiscalYear}-01-01`);
   const [postPotputJournal, setPostPotputJournal] = useState<boolean>(true);
+  const [postOpnameJournal, setPostOpnameJournal] = useState<boolean>(true);
 
   const activeMeta = IMPORT_OPTIONS.find((o) => o.id === importType) || IMPORT_OPTIONS[0];
 
@@ -302,6 +335,54 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
 
       onImportPurchases(records);
       setStatusMessage(`Berhasil mengimpor ${records.length} transaksi Pembelian ke ${client.name}.`);
+    } else if (importType === 'penerimaan_piutang') {
+      const rows: ArApImportRow[] = parsedRows
+        .map((r, idx): ArApImportRow | null => {
+          const amount = parseFlexibleNumber(getField(r, ['Nominal_Bayar', 'Nominal', 'Jumlah', 'Amount', 'Bayar']));
+          if (amount <= 0) return null;
+          return {
+            date: parseFlexibleDate(getField(r, ['Tanggal', 'Date', 'Tgl'])),
+            invoiceNo: String(getField(r, ['No_Faktur', 'Invoice', 'Ref', 'No_Bukti']) || `PEL-IMP-${idx + 1}`).trim(),
+            counterpartyName: String(getField(r, ['Pelanggan', 'Customer', 'Klien']) || 'Pelanggan'),
+            amount,
+            cashBankAccountCode: String(getField(r, ['Akun_Kas_Bank', 'Akun_Pembayaran', 'Akun', 'Bank']) || '1-1200').trim(),
+            note: String(getField(r, ['Keterangan', 'Uraian', 'Deskripsi']) || 'Penerimaan Piutang Impor'),
+          };
+        })
+        .filter((x): x is ArApImportRow => x !== null);
+
+      if (rows.length === 0) {
+        setErrorMessage('Tidak ada baris Penerimaan Piutang valid ditemukan.');
+        return;
+      }
+      const res = onImportReceivablePayments(rows);
+      setStatusMessage(
+        `Berhasil mengimpor ${rows.length} Penerimaan Piutang (${res.matched} faktur dilunasi otomatis, ${res.manual} dijurnal langsung ke Piutang Usaha).`
+      );
+    } else if (importType === 'pembayaran_hutang') {
+      const rows: ArApImportRow[] = parsedRows
+        .map((r, idx): ArApImportRow | null => {
+          const amount = parseFlexibleNumber(getField(r, ['Nominal_Bayar', 'Nominal', 'Jumlah', 'Amount', 'Bayar']));
+          if (amount <= 0) return null;
+          return {
+            date: parseFlexibleDate(getField(r, ['Tanggal', 'Date', 'Tgl'])),
+            invoiceNo: String(getField(r, ['No_Faktur', 'Invoice', 'PO', 'Ref', 'No_Bukti']) || `BYR-IMP-${idx + 1}`).trim(),
+            counterpartyName: String(getField(r, ['Supplier', 'Pemasok', 'Vendor']) || 'Supplier'),
+            amount,
+            cashBankAccountCode: String(getField(r, ['Akun_Kas_Bank', 'Akun_Pembayaran', 'Akun', 'Bank']) || '1-1200').trim(),
+            note: String(getField(r, ['Keterangan', 'Uraian', 'Deskripsi']) || 'Pembayaran Hutang Impor'),
+          };
+        })
+        .filter((x): x is ArApImportRow => x !== null);
+
+      if (rows.length === 0) {
+        setErrorMessage('Tidak ada baris Pembayaran Hutang valid ditemukan.');
+        return;
+      }
+      const res = onImportPayablePayments(rows);
+      setStatusMessage(
+        `Berhasil mengimpor ${rows.length} Pembayaran Hutang (${res.matched} tagihan dilunasi otomatis, ${res.manual} dijurnal langsung ke Utang Usaha).`
+      );
     } else if (importType === 'biaya') {
       const records: ExpenseRecord[] = parsedRows
         .map((r, idx): ExpenseRecord | null => {
@@ -341,6 +422,8 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
             type,
             amount,
             reconciled: false,
+            txCategory: type === 'credit' ? 'penjualan' : 'biaya',
+            status: 'pending',
           };
         })
         .filter((x): x is BankMutation => x !== null);
@@ -460,6 +543,52 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
 
       onImportInventory(items);
       setStatusMessage(`Berhasil mengimpor ${items.length} item Persediaan ke Kartu Stok.`);
+    } else if (importType === 'stock_opname') {
+      const lines: StockOpnameLine[] = [];
+      for (const r of parsedRows) {
+        const rawSku = String(getField(r, ['SKU', 'Kode', 'Kode_Barang']) || '').trim().toLowerCase();
+        const rawName = String(getField(r, ['Nama_Barang', 'Nama', 'Item']) || '').trim().toLowerCase();
+        const physRaw = getField(r, ['Qty_Fisik', 'Stok_Fisik', 'Fisik', 'Qty']);
+        if (physRaw === undefined) continue;
+        const target = client.inventoryItems.find(
+          (i) =>
+            (rawSku && i.sku.toLowerCase() === rawSku) ||
+            (rawName && i.name.toLowerCase() === rawName)
+        );
+        if (!target) continue;
+        const physicalQty = Math.max(0, parseFlexibleNumber(physRaw));
+        const varianceQty = physicalQty - target.qtyOnHand;
+        lines.push({
+          itemId: target.id,
+          sku: target.sku,
+          itemName: target.name,
+          unit: target.unit,
+          systemQty: target.qtyOnHand,
+          physicalQty,
+          varianceQty,
+          unitCost: target.avgUnitCost,
+          varianceValue: Math.round(varianceQty * target.avgUnitCost),
+          note: String(getField(r, ['Catatan', 'Keterangan', 'Note']) || '').trim() || undefined,
+        });
+      }
+
+      if (lines.length === 0) {
+        setErrorMessage('Tidak ada SKU pada file Stock Opname yang cocok dengan Kartu Stok saat ini.');
+        return;
+      }
+
+      const opnameRecord: StockOpnameRecord = {
+        id: generateId('so'),
+        date: `${client.fiscalYear}-12-31`,
+        docNo: `SO/IMP/${Date.now().toString().slice(-4)}`,
+        picName: 'Impor Excel Opname',
+        lines,
+        totalVarianceValue: lines.reduce((s, l) => s + l.varianceValue, 0),
+      };
+      onRecordStockOpname(opnameRecord, postOpnameJournal);
+      setStatusMessage(
+        `Berhasil memproses Stock Opname untuk ${lines.length} SKU (Selisih neto: ${formatIDR(opnameRecord.totalVarianceValue)}).`
+      );
     } else if (importType === 'aset_tetap') {
       const isMfg = client.businessType === 'manufaktur';
       const assets: FixedAsset[] = parsedRows
@@ -557,14 +686,14 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
               ? 'debit'
               : 'credit';
           const bankFlag = String(getField(r, ['Akun_Bank', 'Is_Bank']) || '').toUpperCase();
-          const psakRef = String(getField(r, ['Referensi_PSAK', 'PSAK', 'Standar_PSAK']) || '').trim();
+          const note = String(getField(r, ['Keterangan', 'Catatan', 'Referensi_PSAK']) || '').trim();
           return {
             code,
             name,
             category,
             normalBalance,
             isBankAccount: bankFlag === 'YA' || bankFlag === 'YES' || bankFlag === 'TRUE',
-            psakRef: psakRef || undefined,
+            psakNote: note || undefined,
           };
         })
         .filter((x): x is Account => x !== null);
@@ -645,7 +774,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
               Impor Massal Excel (.xlsx) atau CSV — Semua Modul
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Pilih modul target, unduh template resmi jika perlu, lalu unggah file Excel/CSV untuk pratinjau sebelum disimpan.
+              Pilih modul target (termasuk Penerimaan Piutang, Pembayaran Hutang, dan Stock Opname), unduh template resmi, lalu unggah file untuk pratinjau.
             </p>
           </div>
           <button
@@ -658,8 +787,8 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
           </button>
         </div>
 
-        {/* Grid selector for all 10 import modules */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        {/* Grid selector for all 13 import modules */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
           {IMPORT_OPTIONS.map((t) => (
             <button
               key={t.id}
@@ -711,6 +840,18 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
               className="rounded border-slate-300 text-navy-800"
             />
             <span>Otomatis buat jurnal akrual Utang PPh Potput ke Buku Besar</span>
+          </label>
+        )}
+
+        {importType === 'stock_opname' && (
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={postOpnameJournal}
+              onChange={(e) => setPostOpnameJournal(e.target.checked)}
+              className="rounded border-slate-300 text-navy-800"
+            />
+            <span>Otomatis buat jurnal penyesuaian selisih persediaan ke Buku Besar</span>
           </label>
         )}
 
@@ -785,10 +926,10 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
             </div>
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
-                Ekspor Laporan Keuangan Lengkap (.xlsx)
+                Ekspor Laporan Keuangan Lengkap SAK EP (.xlsx)
               </h3>
               <p className="text-xs text-slate-600 mt-1">
-                Mengunduh 1 file Excel berisi 10 sheet lengkap (Laba Rugi, Neraca, Arus Kas, Buku Besar, Neraca Saldo, Aset Tetap, PPN & Potput, PPh Badan, Rekonsiliasi Bank, dan Jurnal Umum).
+                Mengunduh 1 file Excel lengkap berisi Logo Perusahaan (jika diunggah), Laba Rugi, Neraca, Arus Kas &amp; Ekuitas, Buku Besar, Neraca Saldo, Aset Tetap, PPN &amp; Potput, PPh Badan, Rekonsiliasi Bank, dan Jurnal Umum.
               </p>
             </div>
           </div>
@@ -808,7 +949,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
             </div>
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
-                Simpan & Muat Arsip PT / Workspace Multi-PT (.json)
+                Simpan &amp; Muat Arsip PT / Workspace Multi-PT (.json)
               </h3>
               <p className="text-xs text-slate-600 mt-1">
                 Karena web tidak menyimpan data di server, simpan arsip 1 PT atau seluruh workspace ({allClients.length} PT) ke komputer Anda lalu buka kapan saja.
@@ -843,11 +984,11 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
         </div>
       </div>
 
-      {/* 3. Pusat Hapus Data (Zero Server Storage) */}
+      {/* 3. Pusat Hapus Data */}
       <div className="bg-white border border-red-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h3 className="font-display text-sm font-bold text-red-900">
-            Hapus Data Sesi & Privasi Klien (Tanpa Penyimpanan Web)
+            Hapus Data Sesi &amp; Privasi Klien (Tanpa Penyimpanan Web)
           </h3>
           <p className="text-xs text-red-700 mt-1">
             Setelah selesai mengerjakan dan mengekspor laporan klien, hapus seluruh data transaksi atau bersihkan sesi browser agar kerahasiaan data PT terjaga.

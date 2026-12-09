@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BookCheck, Check, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Account, AccountCategory, BusinessType, ClientCompany } from '../types/accounting';
-import { getCoaTemplate, PSAK_STANDARDS } from '../data/coaTemplates';
+import { getCoaTemplate } from '../data/coaTemplates';
 import { BUSINESS_TYPE_LABELS } from '../utils/formatters';
 
 interface CoaManagerViewProps {
@@ -32,7 +32,6 @@ interface QuickPreset {
   label: string;
   prefix: string;
   category: AccountCategory;
-  psakRef: string;
   isBank?: boolean;
   placeholderName: string;
 }
@@ -42,50 +41,43 @@ const QUICK_PRESETS: QuickPreset[] = [
     label: '+ Rekening Bank',
     prefix: '1-12',
     category: 'aset_lancar',
-    psakRef: 'PSAK 201 / 202',
     isBank: true,
-    placeholderName: 'Contoh: Bank CIMB Niaga Operasional',
+    placeholderName: 'Contoh: Bank CIMB Niaga',
   },
   {
     label: '+ Piutang / Aset Lancar',
     prefix: '1-13',
     category: 'aset_lancar',
-    psakRef: 'PSAK 109',
     placeholderName: 'Contoh: Piutang Marketplace / Proyek',
   },
   {
     label: '+ Aset Tetap',
     prefix: '1-23',
     category: 'aset_tetap',
-    psakRef: 'PSAK 216',
     placeholderName: 'Contoh: Peralatan Studio / Server',
   },
   {
     label: '+ Utang / Akrual',
     prefix: '2-11',
     category: 'liabilitas_pendek',
-    psakRef: 'PSAK 109',
     placeholderName: 'Contoh: Utang Vendor Luar Negeri',
   },
   {
     label: '+ Pendapatan Usaha',
     prefix: '4-16',
     category: 'pendapatan',
-    psakRef: 'PSAK 115',
     placeholderName: 'Contoh: Pendapatan Lisensi Tahunan',
   },
   {
     label: '+ HPP / Biaya Langsung',
     prefix: '5-17',
     category: 'hpp_produksi',
-    psakRef: 'PSAK 207',
     placeholderName: 'Contoh: Biaya Pengolahan Khusus',
   },
   {
     label: '+ Beban Operasional',
     prefix: '6-19',
     category: 'beban_operasional',
-    psakRef: 'PSAK 201',
     placeholderName: 'Contoh: Beban Riset & Pengembangan',
   },
 ];
@@ -100,13 +92,12 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('all');
-  const [psakFilter, setPsakFilter] = useState<string>('all');
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState<AccountCategory>('beban_operasional');
-  const [psakRef, setPsakRef] = useState('PSAK 201');
-  const [psakNote, setPsakNote] = useState('');
+  const [normalBalance, setNormalBalance] = useState<'debit' | 'credit'>('debit');
+  const [accountNote, setAccountNote] = useState('');
   const [isBank, setIsBank] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -115,8 +106,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState<AccountCategory>('beban_operasional');
   const [editNormalBalance, setEditNormalBalance] = useState<'debit' | 'credit'>('debit');
-  const [editPsakRef, setEditPsakRef] = useState('PSAK 201');
-  const [editPsakNote, setEditPsakNote] = useState('');
+  const [editAccountNote, setEditAccountNote] = useState('');
   const [editIsBank, setEditIsBank] = useState(false);
 
   const missingTemplateCount = useMemo(() => {
@@ -157,10 +147,10 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
     setFormError('');
     setCode(suggestNextCode(preset.prefix));
     setCategory(preset.category);
-    setPsakRef(preset.psakRef);
+    setNormalBalance(inferNormalBalance(preset.category));
     setIsBank(Boolean(preset.isBank));
     setName('');
-    setPsakNote('');
+    setAccountNote('');
   };
 
   const handleAdd = (e: React.FormEvent) => {
@@ -181,14 +171,13 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
       code: trimmedCode,
       name: trimmedName,
       category,
-      normalBalance: inferNormalBalance(category),
+      normalBalance,
       isBankAccount: isBank,
-      psakRef: psakRef.trim() || 'PSAK 201',
-      psakNote: psakNote.trim() || undefined,
+      psakNote: accountNote.trim() || undefined,
     });
     setCode('');
     setName('');
-    setPsakNote('');
+    setAccountNote('');
     setIsBank(false);
   };
 
@@ -197,8 +186,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
     setEditName(acc.name);
     setEditCategory(acc.category);
     setEditNormalBalance(acc.normalBalance);
-    setEditPsakRef(acc.psakRef || 'PSAK 201');
-    setEditPsakNote(acc.psakNote || '');
+    setEditAccountNote(acc.psakNote || '');
     setEditIsBank(Boolean(acc.isBankAccount));
   };
 
@@ -208,8 +196,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
       name: editName.trim(),
       category: acc.isSystem ? acc.category : editCategory,
       normalBalance: acc.isSystem ? acc.normalBalance : editNormalBalance,
-      psakRef: editPsakRef.trim() || 'PSAK 201',
-      psakNote: editPsakNote.trim() || undefined,
+      psakNote: editAccountNote.trim() || undefined,
       isBankAccount: editIsBank,
     });
     setEditingCode(null);
@@ -218,12 +205,10 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
   const q = search.trim().toLowerCase();
   const filteredAccounts = client.accounts.filter((a) => {
     if (catFilter !== 'all' && a.category !== catFilter) return false;
-    if (psakFilter !== 'all' && !(a.psakRef || '').includes(psakFilter)) return false;
     if (!q) return true;
     return (
       a.code.toLowerCase().includes(q) ||
       a.name.toLowerCase().includes(q) ||
-      (a.psakRef || '').toLowerCase().includes(q) ||
       (a.psakNote || '').toLowerCase().includes(q)
     );
   });
@@ -234,31 +219,25 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-base font-bold text-slate-900">
-            Struktur COA PSAK: {BUSINESS_TYPE_LABELS[client.businessType]} ·{' '}
+            Struktur Daftar Akun (COA): {BUSINESS_TYPE_LABELS[client.businessType]} ·{' '}
             {client.isPkp ? 'PKP' : 'Non-PKP'} · {client.accounts.length} Akun
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Struktur akun luas & fleksibel sesuai standar PSAK terbaru (PSAK 201–238, 109, 115, 116) dan siap disesuaikan per klien.
+            Kelola kode akun perkiraan perusahaan secara fleksibel sesuai kebutuhan usaha klien.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onSyncMissingPsakAccounts}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              missingTemplateCount > 0
-                ? 'border-gold-400 bg-gold-50 hover:bg-gold-100 text-navy-900'
-                : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-            }`}
-          >
-            <BookCheck className="w-3.5 h-3.5 text-gold-600" />
-            <span>
-              {missingTemplateCount > 0
-                ? `Lengkapi +${missingTemplateCount} Akun Standar`
-                : 'Sinkronkan Catatan PSAK'}
-            </span>
-          </button>
+          {missingTemplateCount > 0 && (
+            <button
+              type="button"
+              onClick={onSyncMissingPsakAccounts}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gold-400 bg-gold-50 hover:bg-gold-100 text-xs font-semibold text-navy-900 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <BookCheck className="w-3.5 h-3.5 text-gold-600" />
+              <span>Lengkapi +{missingTemplateCount} Akun Bawaan</span>
+            </button>
+          )}
 
           {(['jasa', 'dagang', 'manufaktur'] as BusinessType[]).map((bt) => {
             const active = client.businessType === bt;
@@ -302,75 +281,15 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
         </div>
       </div>
 
-      {/* PSAK Standard Directory Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-display text-sm font-bold text-slate-900">
-              Pemetaan PSAK Aktif ({PSAK_STANDARDS.length} Standar)
-            </h3>
-            <p className="text-xs text-slate-500">
-              Klik salah satu kartu PSAK di bawah untuk memfilter daftar akun yang tunduk pada standar tersebut.
-            </p>
-          </div>
-          {psakFilter !== 'all' && (
-            <button
-              type="button"
-              onClick={() => setPsakFilter('all')}
-              className="text-xs font-semibold text-navy-800 hover:underline"
-            >
-              Tampilkan Semua PSAK
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-          {PSAK_STANDARDS.map((std) => {
-            const count = client.accounts.filter((a) =>
-              (a.psakRef || '').includes(std.code)
-            ).length;
-            const selected = psakFilter === std.code;
-            return (
-              <button
-                key={std.code}
-                type="button"
-                onClick={() => setPsakFilter(selected ? 'all' : std.code)}
-                title={`${std.title} (dahulu ${std.legacyCode}): ${std.scope}`}
-                className={`p-2.5 rounded-lg border text-left transition-colors ${
-                  selected
-                    ? 'border-navy-700 bg-gold-50'
-                    : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-mono text-xs font-bold text-slate-900">
-                    {std.code}
-                  </span>
-                  <span className="font-mono text-[11px] text-navy-800 font-semibold tabular-nums">
-                    {count} akun
-                  </span>
-                </div>
-                <div className="text-[11px] font-medium text-slate-700 truncate mt-0.5">
-                  {std.title}
-                </div>
-                <div className="text-[10px] text-slate-400 truncate">
-                  ex-{std.legacyCode}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Add Custom Account Form */}
       <form onSubmit={handleAdd} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-bold text-slate-900">
-              Tambah Akun COA Kustom (Fleksibel)
+              Tambah Akun Baru
             </h3>
             <p className="text-xs text-slate-500">
-              Pilih pintasan cepat di samping untuk mengisi kode otomatis, atau masukkan kode & kategori sesuai kebutuhan PT.
+              Pilih pintasan cepat untuk mengisi nomor akun otomatis, atau masukkan kode &amp; nama akun secara langsung.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -409,7 +328,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: Beban Riset & Pengembangan Produk"
+              placeholder="Contoh: Beban Riset & Pengembangan"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-navy-700 focus:outline-none"
             />
           </div>
@@ -417,7 +336,11 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
             <label className="block text-xs font-medium text-slate-700 mb-1">Kategori Laporan</label>
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value as AccountCategory)}
+              onChange={(e) => {
+                const nextCat = e.target.value as AccountCategory;
+                setCategory(nextCat);
+                setNormalBalance(inferNormalBalance(nextCat));
+              }}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:border-navy-700 focus:outline-none"
             >
               {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
@@ -428,25 +351,22 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Standar PSAK</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Saldo Normal</label>
             <select
-              value={psakRef}
-              onChange={(e) => setPsakRef(e.target.value)}
+              value={normalBalance}
+              onChange={(e) => setNormalBalance(e.target.value as 'debit' | 'credit')}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:border-navy-700 focus:outline-none"
             >
-              {PSAK_STANDARDS.map((std) => (
-                <option key={std.code} value={std.code}>
-                  {std.code} ({std.title})
-                </option>
-              ))}
+              <option value="debit">Debit</option>
+              <option value="credit">Kredit</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Catatan PSAK</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Keterangan</label>
             <input
               type="text"
-              value={psakNote}
-              onChange={(e) => setPsakNote(e.target.value)}
+              value={accountNote}
+              onChange={(e) => setAccountNote(e.target.value)}
               placeholder="Opsional"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-navy-700 focus:outline-none"
             />
@@ -467,7 +387,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
               onChange={(e) => setIsBank(e.target.checked)}
               className="rounded border-slate-300 text-navy-800"
             />
-            <span>Tandai sebagai akun Rekening Bank (untuk Mutasi & Rekonsiliasi)</span>
+            <span>Tandai sebagai akun Rekening Bank (untuk Mutasi &amp; Rekonsiliasi)</span>
           </label>
 
           <button
@@ -489,25 +409,12 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari kode, nama akun, atau PSAK..."
+              placeholder="Cari kode atau nama akun..."
               className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:border-navy-700 focus:outline-none"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={psakFilter}
-              onChange={(e) => setPsakFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-white focus:border-navy-700 focus:outline-none"
-            >
-              <option value="all">Semua Standar PSAK</option>
-              {PSAK_STANDARDS.map((std) => (
-                <option key={std.code} value={std.code}>
-                  {std.code} — {std.title}
-                </option>
-              ))}
-            </select>
-
             <select
               value={catFilter}
               onChange={(e) => setCatFilter(e.target.value)}
@@ -528,8 +435,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
                 <th className="py-2.5 px-4">Kode</th>
-                <th className="py-2.5 px-4">Nama Akun & Pedoman PSAK</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Referensi PSAK</th>
+                <th className="py-2.5 px-4">Nama Akun &amp; Keterangan</th>
                 <th className="py-2.5 px-4">Kategori</th>
                 <th className="py-2.5 px-4">Saldo Normal</th>
                 <th className="py-2.5 px-4 text-right w-24">Aksi</th>
@@ -554,11 +460,11 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
                         />
                         <input
                           type="text"
-                          value={editPsakNote}
-                          onChange={(e) => setEditPsakNote(e.target.value)}
-                          placeholder="Catatan PSAK / pedoman pemakaian"
+                          value={editAccountNote}
+                          onChange={(e) => setEditAccountNote(e.target.value)}
+                          placeholder="Keterangan akun (opsional)"
                           className="w-full rounded border border-slate-300 px-2.5 py-1 text-[11px] bg-white focus:outline-none focus:border-navy-700"
-                          aria-label="Catatan PSAK"
+                          aria-label="Keterangan akun"
                         />
                         <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
                           <input
@@ -569,15 +475,6 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
                           />
                           <span>Rekening Bank</span>
                         </label>
-                      </td>
-                      <td className="py-2.5 px-4 align-top">
-                        <input
-                          type="text"
-                          value={editPsakRef}
-                          onChange={(e) => setEditPsakRef(e.target.value)}
-                          className="w-28 rounded border border-slate-300 px-2 py-1 font-mono text-[11px] bg-white focus:outline-none focus:border-navy-700"
-                          aria-label="Referensi PSAK"
-                        />
                       </td>
                       <td className="py-2.5 px-4 align-top">
                         <select
@@ -650,9 +547,6 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap align-top font-mono text-[11px] font-semibold text-navy-800">
-                      {acc.psakRef || 'PSAK 201'}
-                    </td>
                     <td className="py-2.5 px-4 text-slate-600 align-top whitespace-nowrap">
                       {CATEGORY_LABELS[acc.category]}
                     </td>
@@ -665,7 +559,7 @@ export const CoaManagerView: React.FC<CoaManagerViewProps> = ({
                           type="button"
                           onClick={() => startEdit(acc)}
                           className="p-1 text-slate-400 hover:text-navy-800"
-                          title="Edit nama, catatan PSAK, atau kategori akun"
+                          title="Edit nama atau kategori akun"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>

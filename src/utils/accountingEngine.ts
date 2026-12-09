@@ -105,6 +105,45 @@ export interface EquityChangeData {
   endingTotalEquity: number;
 }
 
+export interface Worksheet10Row {
+  account: Account;
+  tbDebit: number;
+  tbCredit: number;
+  adjDebit: number;
+  adjCredit: number;
+  nsdDebit: number;
+  nsdCredit: number;
+  isDebit: number;
+  isCredit: number;
+  bsDebit: number;
+  bsCredit: number;
+}
+
+export interface Worksheet10Data {
+  rows: Worksheet10Row[];
+  adjustingJournalCount: number;
+  totals: {
+    tbDebit: number;
+    tbCredit: number;
+    adjDebit: number;
+    adjCredit: number;
+    nsdDebit: number;
+    nsdCredit: number;
+    isDebit: number;
+    isCredit: number;
+    bsDebit: number;
+    bsCredit: number;
+  };
+  netIncome: number;
+  finalBalancedTotals: {
+    isDebit: number;
+    isCredit: number;
+    bsDebit: number;
+    bsCredit: number;
+  };
+  isBalanced: boolean;
+}
+
 export interface AssetDepreciationRow {
   asset: FixedAsset;
   commercialAnnual: number;
@@ -138,6 +177,15 @@ export interface PphBadanComputation {
   totalTaxCredits: number;
   taxPayableOrOverpaid: number;
   effectiveRatePercent: number;
+  nominativeEntertainmentTotal: number;
+  nominativePromotionTotal: number;
+  pph25IrregularIncome: number;
+  pph25LossCompensation: number;
+  pph25RegularIncomeBasis: number;
+  pph25TaxOnRegularBasis: number;
+  pph25PriorYearCredits: number;
+  pph25AnnualSelfPaidTax: number;
+  pph25MonthlyInstallment: number;
 }
 
 export interface FiscalLineRow {
@@ -459,6 +507,157 @@ export function computeBalanceSheet(
   };
 }
 
+const WORKSHEET_PNL_CATEGORIES = new Set<AccountCategory>([
+  'pendapatan',
+  'retur_penjualan',
+  'hpp_produksi',
+  'beban_operasional',
+  'pendapatan_lain',
+  'beban_lain',
+]);
+
+export function isAdjustingJournalEntry(j: JournalEntry, startDate?: string): boolean {
+  if (j.sourceType === 'closing' || j.sourceType === 'opening') return false;
+  if (startDate && j.date < startDate) return false;
+  if (
+    j.sourceType === 'depreciation' ||
+    j.sourceType === 'inventory_cogs' ||
+    j.sourceType === 'reconciliation'
+  ) {
+    return true;
+  }
+  if (j.sourceType === 'manual') {
+    const ref = (j.refNumber || '').trim().toUpperCase();
+    const desc = (j.description || '').trim().toLowerCase();
+    return (
+      ref.startsWith('AJP/') ||
+      ref.startsWith('JP/') ||
+      ref.startsWith('ADJ/') ||
+      desc.startsWith('ajp') ||
+      desc.startsWith('penyesuaian')
+    );
+  }
+  return false;
+}
+
+export function computeWorksheet10Columns(
+  client: ClientCompany,
+  startDate?: string,
+  endDate?: string
+): Worksheet10Data {
+  const unadjMap = new Map<string, number>();
+  const adjMap = new Map<string, { debit: number; credit: number }>();
+  let adjustingJournalCount = 0;
+
+  for (const j of client.journals) {
+    if (j.sourceType === 'closing') continue;
+    if (endDate && j.date > endDate) continue;
+
+    if (isAdjustingJournalEntry(j, startDate)) {
+      adjustingJournalCount += 1;
+      for (const line of j.lines) {
+        const prev = adjMap.get(line.accountCode) || { debit: 0, credit: 0 };
+        prev.debit += line.debit;
+        prev.credit += line.credit;
+        adjMap.set(line.accountCode, prev);
+      }
+    } else {
+      for (const line of j.lines) {
+        const prev = unadjMap.get(line.accountCode) || 0;
+        unadjMap.set(line.accountCode, prev + (line.debit - line.credit));
+      }
+    }
+  }
+
+  const rows: Worksheet10Row[] = client.accounts.map((account) => {
+    const unadjNet = unadjMap.get(account.code) || 0;
+    const tbDebit = unadjNet > 0 ? unadjNet : 0;
+    const tbCredit = unadjNet < 0 ? Math.abs(unadjNet) : 0;
+
+    const adj = adjMap.get(account.code) || { debit: 0, credit: 0 };
+    const adjDebit = adj.debit;
+    const adjCredit = adj.credit;
+
+    const adjustedNet = unadjNet + (adjDebit - adjCredit);
+    const nsdDebit = adjustedNet > 0 ? adjustedNet : 0;
+    const nsdCredit = adjustedNet < 0 ? Math.abs(adjustedNet) : 0;
+
+    const isPnl = WORKSHEET_PNL_CATEGORIES.has(account.category);
+    const isDebit = isPnl ? nsdDebit : 0;
+    const isCredit = isPnl ? nsdCredit : 0;
+    const bsDebit = isPnl ? 0 : nsdDebit;
+    const bsCredit = isPnl ? 0 : nsdCredit;
+
+    return {
+      account,
+      tbDebit,
+      tbCredit,
+      adjDebit,
+      adjCredit,
+      nsdDebit,
+      nsdCredit,
+      isDebit,
+      isCredit,
+      bsDebit,
+      bsCredit,
+    };
+  });
+
+  const totals = rows.reduce(
+    (acc, r) => ({
+      tbDebit: acc.tbDebit + r.tbDebit,
+      tbCredit: acc.tbCredit + r.tbCredit,
+      adjDebit: acc.adjDebit + r.adjDebit,
+      adjCredit: acc.adjCredit + r.adjCredit,
+      nsdDebit: acc.nsdDebit + r.nsdDebit,
+      nsdCredit: acc.nsdCredit + r.nsdCredit,
+      isDebit: acc.isDebit + r.isDebit,
+      isCredit: acc.isCredit + r.isCredit,
+      bsDebit: acc.bsDebit + r.bsDebit,
+      bsCredit: acc.bsCredit + r.bsCredit,
+    }),
+    {
+      tbDebit: 0,
+      tbCredit: 0,
+      adjDebit: 0,
+      adjCredit: 0,
+      nsdDebit: 0,
+      nsdCredit: 0,
+      isDebit: 0,
+      isCredit: 0,
+      bsDebit: 0,
+      bsCredit: 0,
+    }
+  );
+
+  const netIncome = totals.isCredit - totals.isDebit;
+  const profitColAddition = netIncome >= 0 ? netIncome : 0;
+  const lossColAddition = netIncome < 0 ? Math.abs(netIncome) : 0;
+
+  const finalBalancedTotals = {
+    isDebit: totals.isDebit + profitColAddition,
+    isCredit: totals.isCredit + lossColAddition,
+    bsDebit: totals.bsDebit + lossColAddition,
+    bsCredit: totals.bsCredit + profitColAddition,
+  };
+
+  const isBalanced =
+    Math.abs(totals.tbDebit - totals.tbCredit) <= 1 &&
+    Math.abs(totals.adjDebit - totals.adjCredit) <= 1 &&
+    Math.abs(totals.nsdDebit - totals.nsdCredit) <= 1 &&
+    Math.abs(finalBalancedTotals.isDebit - finalBalancedTotals.isCredit) <= 1 &&
+    Math.abs(finalBalancedTotals.bsDebit - finalBalancedTotals.bsCredit) <= 1;
+
+  return {
+    rows,
+    adjustingJournalCount,
+    totals,
+    netIncome,
+    finalBalancedTotals,
+    isBalanced,
+  };
+}
+
 export function computeCashFlowStatement(
   client: ClientCompany,
   startDate: string,
@@ -738,6 +937,13 @@ function buildFiscalSections(client: ClientCompany, income: IncomeStatementData)
     ? client.fixedAssets.reduce((sum, fa) => sum + computeFixedAssetRow(fa).fiscalDifferenceAnnual, 0)
     : 0;
 
+  const nominativeQualifiedByAccount = new Map<string, number>();
+  for (const item of client.nominativeList || []) {
+    if (!item.hasProof || item.amount <= 0) continue;
+    const code = item.accountCode || (item.category === 'entertainment' ? '6-1700' : '6-1400');
+    nominativeQualifiedByAccount.set(code, (nominativeQualifiedByAccount.get(code) || 0) + item.amount);
+  }
+
   const resolveAccountAdjustment = (accountCode: string, commercialAbsOrSigned: number) => {
     const autoRule = AUTO_FISCAL_RULES[accountCode];
     const override = rowOverrides[accountCode];
@@ -768,13 +974,19 @@ function buildFiscalSections(client: ClientCompany, income: IncomeStatementData)
     }
 
     if (autoLinkFiscal && autoRule && !isExcluded && !hasExplicitManualForCode) {
-      const baseAmount = Math.max(0, commercialAbsOrSigned);
+      const qualifiedNom =
+        accountCode === '6-1700' ? nominativeQualifiedByAccount.get('6-1700') || 0 : 0;
+      const baseAmount = Math.max(0, commercialAbsOrSigned - qualifiedNom);
+      const reasonText =
+        qualifiedNom > 0 && accountCode === '6-1700'
+          ? `Sebagian/seluruhnya didukung Daftar Nominatif sah (Rp ${new Intl.NumberFormat('id-ID').format(qualifiedNom)}) — sisa tanpa nominatif dikoreksi positif`
+          : autoRule.reason;
       return {
         pos: autoRule.type === 'positif' ? baseAmount : 0,
         neg: autoRule.type === 'negatif' ? baseAmount : 0,
         autoRuleType: autoRule.type,
-        autoReason: autoRule.reason,
-        isAutoApplied: baseAmount > 0,
+        autoReason: reasonText,
+        isAutoApplied: baseAmount > 0 || qualifiedNom > 0,
         isExcluded: false,
         isOverridden: false,
       };
@@ -1199,6 +1411,51 @@ export function computePphBadan(
       ? 0.5
       : 0;
 
+  const nominativeList = client.nominativeList || [];
+  const nominativeEntertainmentTotal = nominativeList
+    .filter((n) => n.category === 'entertainment' && n.hasProof)
+    .reduce((s, n) => s + n.amount, 0);
+  const nominativePromotionTotal = nominativeList
+    .filter((n) => n.category === 'promosi' && n.hasProof)
+    .reduce((s, n) => s + n.amount, 0);
+
+  // Perhitungan Angsuran PPh Pasal 25 Tahun Berikutnya (SPT 1771 Induk Bagian E)
+  const pph25IrregularIncome = Math.max(0, pphConfig.pph25IrregularIncome || 0);
+  const pph25LossCompensation = Math.max(0, pphConfig.pph25LossCompensation || 0);
+  const pph25PriorYearMonths = Math.max(1, Math.min(12, pphConfig.pph25PriorYearMonths || 12));
+  const pph25RegularRaw = Math.max(
+    0,
+    fiscalNetIncome - pph25IrregularIncome - pph25LossCompensation
+  );
+  const pph25RegularIncomeBasis = Math.floor(pph25RegularRaw / 1000) * 1000;
+
+  let pph25TaxOnRegularBasis = 0;
+  if (pphConfig.scheme === 'pasal_31e' && pph25RegularIncomeBasis > 0) {
+    let fac25 = 0;
+    let nonFac25 = 0;
+    if (grossTurnover <= 4_800_000_000) {
+      fac25 = pph25RegularIncomeBasis;
+    } else if (grossTurnover <= 50_000_000_000 && grossTurnover > 0) {
+      fac25 =
+        Math.floor(((4_800_000_000 / grossTurnover) * pph25RegularIncomeBasis) / 1000) * 1000;
+      nonFac25 = Math.max(0, pph25RegularIncomeBasis - fac25);
+    } else {
+      nonFac25 = pph25RegularIncomeBasis;
+    }
+    pph25TaxOnRegularBasis = Math.round(fac25 * 0.11) + Math.round(nonFac25 * 0.22);
+  } else if (pphConfig.scheme === 'pasal_17' && pph25RegularIncomeBasis > 0) {
+    pph25TaxOnRegularBasis = Math.round(pph25RegularIncomeBasis * 0.22);
+  }
+
+  const pph25PriorYearCredits = effectivePph22Credit + effectivePph23Credit;
+  const pph25AnnualSelfPaidTax =
+    pphConfig.scheme === 'pp_55_final'
+      ? 0
+      : Math.max(0, pph25TaxOnRegularBasis - pph25PriorYearCredits);
+  const pph25MonthlyInstallment = Math.round(
+    pph25AnnualSelfPaidTax / pph25PriorYearMonths
+  );
+
   return {
     grossTurnover,
     commercialProfitBeforeTax,
@@ -1222,6 +1479,15 @@ export function computePphBadan(
     totalTaxCredits,
     taxPayableOrOverpaid,
     effectiveRatePercent,
+    nominativeEntertainmentTotal,
+    nominativePromotionTotal,
+    pph25IrregularIncome,
+    pph25LossCompensation,
+    pph25RegularIncomeBasis,
+    pph25TaxOnRegularBasis,
+    pph25PriorYearCredits,
+    pph25AnnualSelfPaidTax,
+    pph25MonthlyInstallment,
   };
 }
 

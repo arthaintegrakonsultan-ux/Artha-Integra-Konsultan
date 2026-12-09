@@ -9,6 +9,8 @@ import {
   Account,
   ActivePage,
   BankMutation,
+  BankMutationCategory,
+  BankMutationStatus,
   BankReconciliationDraft,
   BusinessType,
   ClientCompany,
@@ -18,9 +20,12 @@ import {
   InventoryMovement,
   JournalEntry,
   JournalLine,
+  NominativeExpenseRecord,
+  PayrollEmployeeRecord,
   PphBadanConfig,
   PurchaseRecord,
   SalesRecord,
+  StockOpnameRecord,
   WithholdingTaxRecord,
 } from './types/accounting';
 import {
@@ -36,24 +41,32 @@ import {
 } from './data/coaTemplates';
 import { computeIncomeStatement } from './utils/accountingEngine';
 import { BUSINESS_TYPE_LABELS, generateId } from './utils/formatters';
-import { exportFullFinancialWorkbook } from './utils/exportUtils';
+import {
+  exportFullFinancialWorkbook,
+  exportNominativeWorkbook,
+  exportOperationalDashboardWorkbook,
+  exportPph21PayrollWorkbook,
+  exportWorksheet10Workbook,
+} from './utils/exportUtils';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ClientModal } from './components/ClientModal';
 import { ConfirmWipeModal } from './components/ConfirmWipeModal';
 import { DashboardView } from './components/DashboardView';
+import { OperasionalDashboardView } from './components/OperasionalDashboardView';
 import { TransactionsView } from './components/TransactionsView';
 import { MutasiRekeningView } from './components/MutasiRekeningView';
 import { PersediaanProduksiView } from './components/PersediaanProduksiView';
 import { ReportsView } from './components/ReportsView';
 import { ArusKasEkuitasView } from './components/ArusKasEkuitasView';
+import { NeracaLajurView } from './components/NeracaLajurView';
 import { AsetTetapView } from './components/AsetTetapView';
 import { PpnPotputView } from './components/PpnPotputView';
+import { Pph21PayrollView } from './components/Pph21PayrollView';
 import { PphBadanView } from './components/PphBadanView';
 import { RekonsiliasiBankView } from './components/RekonsiliasiBankView';
 import { CoaManagerView } from './components/CoaManagerView';
-import { ImportExportView } from './components/ImportExportView';
-import { AiAssistantModal } from './components/AiAssistantModal';
+import { ArApImportRow, ImportExportView } from './components/ImportExportView';
 
 const STORAGE_KEY = 'arthaledger_session_clients_v2';
 const ACTIVE_CLIENT_KEY = 'arthaledger_active_client_v2';
@@ -80,14 +93,44 @@ function normalizeClientShape(raw: ClientCompany): ClientCompany {
     rawPph?.autoLinkTaxCredits === undefined &&
     rawPph?.pph23Credit === 3000000;
 
+  const LEGACY_BANK_NAME_MAP: Record<string, Record<string, string>> = {
+    '1-1200': { 'Bank BCA Operasional': 'Bank BCA' },
+    '1-1210': { 'Bank Mandiri Giro': 'Bank Mandiri' },
+    '1-1220': { 'Bank BRI Operasional': 'Bank BRI' },
+    '1-1230': { 'Bank BNI Operasional': 'Bank BNI' },
+    '1-1240': { 'Bank Syariah / Rekening Valuta Asing': 'Bank BSI' },
+    '1-1260': { 'Rekening Escrow / Virtual Account / Dompet Digital Bisnis': 'Escrow / Virtual Account' },
+    '1-1270': { 'Bank CIMB Niaga Operasional': 'Bank CIMB Niaga' },
+    '1-1275': { 'Bank Permata / Danamon Giro': 'Bank Permata' },
+    '1-1280': { 'Rekening Giro Khusus Payroll & Pajak': 'Bank Danamon' },
+  };
+
+  const businessType = raw.businessType || 'dagang';
+  const mergedAccounts =
+    (raw.coaTemplateVersion || 0) < 3
+      ? mergeMissingPsakAccounts(raw.accounts || [], businessType, isPkp)
+      : enrichAccountsWithPsak(raw.accounts || [], businessType, isPkp);
+
+  const baseAccounts =
+    (raw.coaTemplateVersion || 0) < 4
+      ? mergedAccounts.map((acc) => {
+          const replacementName = LEGACY_BANK_NAME_MAP[acc.code]?.[acc.name];
+          return replacementName ? { ...acc, name: replacementName } : acc;
+        })
+      : mergedAccounts;
+
   return {
     ...raw,
     isPkp,
-    accounts: enrichAccountsWithPsak(raw.accounts || [], raw.businessType || 'dagang', isPkp),
+    coaTemplateVersion: 4,
+    accounts: baseAccounts,
     fixedAssets: raw.fixedAssets || [],
     inventoryItems: raw.inventoryItems || [],
     inventoryMovements: raw.inventoryMovements || [],
+    stockOpnames: raw.stockOpnames || [],
     withholdingTaxes: raw.withholdingTaxes || [],
+    payrollEntries: raw.payrollEntries || [],
+    nominativeList: raw.nominativeList || [],
     pphConfig: {
       ...rawPph,
       pph23Credit: isMigratingLegacyJasa ? 0 : (rawPph?.pph23Credit ?? 0),
@@ -152,7 +195,6 @@ export default function App() {
 
   const [clientModalOpen, setClientModalOpen] = useState(false);
   const [wipeModalOpen, setWipeModalOpen] = useState(false);
-  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const activeClient = useMemo(
@@ -580,9 +622,18 @@ export default function App() {
         inventoryMovements: c.inventoryMovements.map((im) =>
           im.postedJournalId === journalId ? { ...im, postedJournalId: undefined } : im
         ),
+        payrollEntries: (c.payrollEntries || []).map((p) =>
+          p.postedJournalId === journalId ? { ...p, postedJournalId: undefined } : p
+        ),
         bankMutations: c.bankMutations.map((m) =>
           m.postedJournalId === journalId
-            ? { ...m, postedJournalId: undefined, counterAccountCode: undefined }
+            ? {
+                ...m,
+                postedJournalId: undefined,
+                counterAccountCode: undefined,
+                status: 'pending',
+                reconciled: false,
+              }
             : m
         ),
       };
@@ -620,10 +671,13 @@ export default function App() {
         journals: [],
         withholdingTaxes: c.withholdingTaxes.map((w) => ({ ...w, postedJournalId: undefined })),
         inventoryMovements: c.inventoryMovements.map((im) => ({ ...im, postedJournalId: undefined })),
+        payrollEntries: (c.payrollEntries || []).map((p) => ({ ...p, postedJournalId: undefined })),
         bankMutations: c.bankMutations.map((m) => ({
           ...m,
           postedJournalId: undefined,
           counterAccountCode: undefined,
+          status: 'pending',
+          reconciled: false,
         })),
       };
     });
@@ -701,6 +755,122 @@ export default function App() {
         ),
         inventoryMovements: [movRecord, ...c.inventoryMovements],
         journals: createdJournal ? [...c.journals, createdJournal] : c.journals,
+      };
+    });
+  };
+
+  const handleRecordStockOpname = (opname: StockOpnameRecord, postJournal: boolean) => {
+    updateActiveClient((c) => {
+      const lineMap = new Map(opname.lines.map((l) => [l.itemId, l]));
+      const nextItems = c.inventoryItems.map((item) => {
+        const line = lineMap.get(item.id);
+        return line ? { ...item, qtyOnHand: line.physicalQty } : item;
+      });
+
+      const changedLines = opname.lines.filter((l) => l.varianceQty !== 0);
+      const journalLines: JournalLine[] = [];
+      const newMovements: InventoryMovement[] = [];
+      const journalId = generateId('j_so');
+
+      let nextAccounts = c.accounts;
+      const ensureAccount = (code: string, fallback: Account) => {
+        if (!nextAccounts.some((a) => a.code === code)) {
+          nextAccounts = sortAccounts([...nextAccounts, fallback]);
+        }
+        return code;
+      };
+
+      const resolveInventoryAcc = (itemType: InventoryItem['itemType']) => {
+        const preferred =
+          itemType === 'barang_dagang'
+            ? '1-1400'
+            : itemType === 'bahan_baku'
+            ? '1-1410'
+            : itemType === 'wip'
+            ? '1-1420'
+            : '1-1430';
+        if (nextAccounts.some((a) => a.code === preferred)) return preferred;
+        const existingInv = nextAccounts.find((a) => a.code.startsWith('1-14'));
+        if (existingInv) return existingInv.code;
+        return ensureAccount('1-1400', {
+          code: '1-1400',
+          name: 'Persediaan Barang',
+          category: 'aset_lancar',
+          normalBalance: 'debit',
+        });
+      };
+
+      const resolveOffsetAcc = () => {
+        if (nextAccounts.some((a) => a.code === '5-1100')) return '5-1100';
+        const existingCogs = nextAccounts.find((a) => a.category === 'hpp_produksi');
+        if (existingCogs) return existingCogs.code;
+        return ensureAccount('5-1100', {
+          code: '5-1100',
+          name: 'Beban Pokok & Penyesuaian Persediaan',
+          category: 'hpp_produksi',
+          normalBalance: 'debit',
+        });
+      };
+
+      for (const l of changedLines) {
+        const item = c.inventoryItems.find((i) => i.id === l.itemId);
+        if (!item) continue;
+
+        newMovements.push({
+          id: generateId('mov'),
+          date: opname.date,
+          itemId: item.id,
+          movementType: 'opname_adj',
+          qty: Math.abs(l.varianceQty),
+          unitCost: l.unitCost,
+          totalCost: Math.abs(l.varianceValue),
+          reference: opname.docNo,
+          notes: `Stock Opname (${l.varianceQty > 0 ? '+' : ''}${l.varianceQty} ${l.unit})${l.note ? ` · ${l.note}` : ''}`,
+          postedJournalId: postJournal && Math.abs(l.varianceValue) > 0 ? journalId : undefined,
+        });
+
+        if (postJournal && Math.abs(l.varianceValue) > 0) {
+          const inventoryAcc = resolveInventoryAcc(item.itemType);
+          const offsetAcc = resolveOffsetAcc();
+          const absVal = Math.abs(l.varianceValue);
+          if (l.varianceValue > 0) {
+            // Surplus persediaan: Debit Persediaan, Kredit Penyesuaian HPP / Persediaan
+            journalLines.push(
+              { id: generateId('jl'), accountCode: inventoryAcc, description: `Surplus Opname ${l.sku}`, debit: absVal, credit: 0 },
+              { id: generateId('jl'), accountCode: offsetAcc, description: `Penyesuaian Stok Surplus ${l.sku}`, debit: 0, credit: absVal }
+            );
+          } else {
+            // Defisit persediaan: Debit HPP/Selisih Stok, Kredit Persediaan
+            journalLines.push(
+              { id: generateId('jl'), accountCode: offsetAcc, description: `Selisih Kurang Opname ${l.sku}`, debit: absVal, credit: 0 },
+              { id: generateId('jl'), accountCode: inventoryAcc, description: `Pengurangan Stok Opname ${l.sku}`, debit: 0, credit: absVal }
+            );
+          }
+        }
+      }
+
+      let nextJournals = c.journals;
+      if (postJournal && journalLines.length >= 2) {
+        const opnameJournal: JournalEntry = {
+          id: journalId,
+          date: opname.date,
+          refNumber: opname.docNo,
+          description: `Penyesuaian Stock Opname ${opname.docNo} (${opname.picName})`,
+          sourceType: 'inventory_cogs',
+          sourceId: opname.id,
+          createdAt: new Date().toISOString(),
+          lines: journalLines,
+        };
+        nextJournals = [...c.journals, opnameJournal];
+      }
+
+      return {
+        ...c,
+        accounts: nextAccounts,
+        inventoryItems: nextItems,
+        inventoryMovements: [...newMovements, ...c.inventoryMovements],
+        stockOpnames: [opname, ...(c.stockOpnames || [])],
+        journals: nextJournals,
       };
     });
   };
@@ -834,8 +1004,304 @@ export default function App() {
     updateActiveClient((c) => ({
       ...c,
       withholdingTaxes: c.withholdingTaxes.filter((w) => w.id !== id),
+      payrollEntries: (c.payrollEntries || []).map((p) =>
+        p.syncedPotputId === id ? { ...p, syncedPotputId: undefined } : p
+      ),
       journals: c.journals.filter((j) => !(j.sourceType === 'tax_potput' && j.sourceId === id)),
     }));
+  };
+
+  // --- PAYROLL & SPT PPH 21 HANDLERS ---
+  const buildPayrollPosting = (
+    c: ClientCompany,
+    entry: PayrollEmployeeRecord,
+    paymentAccountCode: string
+  ): {
+    journal: JournalEntry;
+    potput: WithholdingTaxRecord | null;
+    nextAccounts: Account[];
+  } => {
+    let nextAccounts = c.accounts;
+    const ensureAcc = (code: string, fallback: Account) => {
+      if (!nextAccounts.some((a) => a.code === code)) {
+        nextAccounts = sortAccounts([...nextAccounts, fallback]);
+      }
+      return code;
+    };
+
+    const salaryAcc = nextAccounts.some((a) => a.code === '6-1100')
+      ? '6-1100'
+      : ensureAcc('6-1100', {
+          code: '6-1100',
+          name: 'Beban Gaji, Upah & Tunjangan',
+          category: 'beban_operasional',
+          normalBalance: 'debit',
+        });
+
+    const pph21Acc = nextAccounts.some((a) => a.code === '2-1410')
+      ? '2-1410'
+      : ensureAcc('2-1410', {
+          code: '2-1410',
+          name: 'Utang PPh Pasal 21',
+          category: 'liabilitas_pendek',
+          normalBalance: 'credit',
+        });
+
+    const bpjsLiabilityAcc = nextAccounts.some((a) => a.code === '2-1200')
+      ? '2-1200'
+      : nextAccounts.find((a) => a.category === 'liabilitas_pendek' && a.code !== pph21Acc)?.code ||
+        ensureAcc('2-1200', {
+          code: '2-1200',
+          name: 'Biaya Masih Harus Dibayar & Utang BPJS',
+          category: 'liabilitas_pendek',
+          normalBalance: 'credit',
+        });
+
+    const cashGross =
+      entry.basicSalary + entry.allowances + entry.overtime + entry.bonusOrThr;
+    const journalId = generateId('j_pay');
+    const txDate = `${entry.periodMonth}-28`;
+
+    const lines: JournalLine[] = [];
+    if (cashGross > 0) {
+      lines.push({
+        id: generateId('jl'),
+        accountCode: salaryAcc,
+        description: `Gaji & Tunjangan ${entry.employeeName}`,
+        debit: cashGross,
+        credit: 0,
+      });
+    }
+    if (entry.bpjsCompanyAllowance > 0) {
+      lines.push(
+        {
+          id: generateId('jl'),
+          accountCode: salaryAcc,
+          description: `Premi BPJS Perusahaan ${entry.employeeName}`,
+          debit: entry.bpjsCompanyAllowance,
+          credit: 0,
+        },
+        {
+          id: generateId('jl'),
+          accountCode: bpjsLiabilityAcc,
+          description: `Utang Premi BPJS Perusahaan ${entry.employeeName}`,
+          debit: 0,
+          credit: entry.bpjsCompanyAllowance,
+        }
+      );
+    }
+    if (entry.pph21Amount > 0) {
+      lines.push({
+        id: generateId('jl'),
+        accountCode: pph21Acc,
+        description: `Potongan PPh 21 (${entry.terRatePercent}%) ${entry.employeeName}`,
+        debit: 0,
+        credit: entry.pph21Amount,
+      });
+    }
+    if (entry.bpjsEmployeeDeduction > 0) {
+      lines.push({
+        id: generateId('jl'),
+        accountCode: bpjsLiabilityAcc,
+        description: `Potongan Iuran BPJS Karyawan ${entry.employeeName}`,
+        debit: 0,
+        credit: entry.bpjsEmployeeDeduction,
+      });
+    }
+    if (entry.netTakeHomePay > 0) {
+      lines.push({
+        id: generateId('jl'),
+        accountCode: paymentAccountCode,
+        description: `Pembayaran Gaji Bersih ${entry.employeeName}`,
+        debit: 0,
+        credit: entry.netTakeHomePay,
+      });
+    }
+
+    const journal: JournalEntry = {
+      id: journalId,
+      date: txDate,
+      refNumber: `PAY/${entry.periodMonth.replace('-', '')}/${entry.employeeName
+        .slice(0, 3)
+        .toUpperCase()}`,
+      description: `Pembayaran Gaji & PPh 21 ${entry.employeeName} (${entry.periodMonth})`,
+      sourceType: 'payroll_pph21',
+      sourceId: entry.id,
+      createdAt: new Date().toISOString(),
+      lines,
+    };
+
+    const potput: WithholdingTaxRecord | null =
+      entry.pph21Amount > 0
+        ? {
+            id: generateId('wt_pay'),
+            date: txDate,
+            taxType: 'pph_21',
+            npwpOrNik: entry.nikOrNpwp,
+            counterpartyName: entry.employeeName,
+            description: `PPh 21 Gaji ${entry.periodMonth} (TER ${entry.terCategory} ${entry.terRatePercent}%)`,
+            grossAmount: entry.grossTaxableIncome,
+            taxRatePercent: entry.terRatePercent,
+            taxAmount: entry.pph21Amount,
+            status: 'terutang',
+            postedJournalId: journalId,
+          }
+        : null;
+
+    return { journal, potput, nextAccounts };
+  };
+
+  const handleAddPayrollEntry = (
+    entry: PayrollEmployeeRecord,
+    postToJournal: boolean,
+    paymentAccountCode: string
+  ) => {
+    updateActiveClient((c) => {
+      if (!postToJournal) {
+        return {
+          ...c,
+          payrollEntries: [entry, ...(c.payrollEntries || [])],
+        };
+      }
+      const { journal, potput, nextAccounts } = buildPayrollPosting(
+        c,
+        entry,
+        paymentAccountCode
+      );
+      const savedEntry: PayrollEmployeeRecord = {
+        ...entry,
+        postedJournalId: journal.id,
+        syncedPotputId: potput?.id,
+      };
+      return {
+        ...c,
+        accounts: nextAccounts,
+        payrollEntries: [savedEntry, ...(c.payrollEntries || [])],
+        journals: [...c.journals, journal],
+        withholdingTaxes: potput ? [potput, ...c.withholdingTaxes] : c.withholdingTaxes,
+      };
+    });
+  };
+
+  const handleImportPayrollEntries = (
+    entries: PayrollEmployeeRecord[],
+    postToJournal: boolean,
+    paymentAccountCode: string
+  ) => {
+    updateActiveClient((c) => {
+      let runningAccounts = c.accounts;
+      const newJournals: JournalEntry[] = [];
+      const newPotputs: WithholdingTaxRecord[] = [];
+      const processed: PayrollEmployeeRecord[] = [];
+
+      for (const entry of entries) {
+        if (!postToJournal) {
+          processed.push(entry);
+          continue;
+        }
+        const res = buildPayrollPosting(
+          { ...c, accounts: runningAccounts },
+          entry,
+          paymentAccountCode
+        );
+        runningAccounts = res.nextAccounts;
+        newJournals.push(res.journal);
+        if (res.potput) newPotputs.push(res.potput);
+        processed.push({
+          ...entry,
+          postedJournalId: res.journal.id,
+          syncedPotputId: res.potput?.id,
+        });
+      }
+
+      return {
+        ...c,
+        accounts: runningAccounts,
+        payrollEntries: [...processed, ...(c.payrollEntries || [])],
+        journals: [...c.journals, ...newJournals],
+        withholdingTaxes: [...newPotputs, ...c.withholdingTaxes],
+      };
+    });
+  };
+
+  const handlePostPayrollEntry = (entryId: string, paymentAccountCode: string) => {
+    updateActiveClient((c) => {
+      const target = (c.payrollEntries || []).find((p) => p.id === entryId);
+      if (!target || target.postedJournalId) return c;
+      const res = buildPayrollPosting(c, target, paymentAccountCode);
+      return {
+        ...c,
+        accounts: res.nextAccounts,
+        journals: [...c.journals, res.journal],
+        withholdingTaxes: res.potput
+          ? [res.potput, ...c.withholdingTaxes]
+          : c.withholdingTaxes,
+        payrollEntries: (c.payrollEntries || []).map((p) =>
+          p.id === entryId
+            ? { ...p, postedJournalId: res.journal.id, syncedPotputId: res.potput?.id }
+            : p
+        ),
+      };
+    });
+  };
+
+  const handlePostAllUnpostedPayroll = (
+    periodMonth: string,
+    paymentAccountCode: string
+  ): number => {
+    const targets = (activeClient.payrollEntries || []).filter(
+      (p) => !p.postedJournalId && (!periodMonth || p.periodMonth === periodMonth)
+    );
+    if (targets.length === 0) return 0;
+
+    updateActiveClient((c) => {
+      let runningAccounts = c.accounts;
+      const newJournals: JournalEntry[] = [];
+      const newPotputs: WithholdingTaxRecord[] = [];
+      const updatedMap = new Map<string, PayrollEmployeeRecord>();
+
+      for (const p of c.payrollEntries || []) {
+        if (p.postedJournalId || (periodMonth && p.periodMonth !== periodMonth)) continue;
+        const res = buildPayrollPosting(
+          { ...c, accounts: runningAccounts },
+          p,
+          paymentAccountCode
+        );
+        runningAccounts = res.nextAccounts;
+        newJournals.push(res.journal);
+        if (res.potput) newPotputs.push(res.potput);
+        updatedMap.set(p.id, {
+          ...p,
+          postedJournalId: res.journal.id,
+          syncedPotputId: res.potput?.id,
+        });
+      }
+
+      return {
+        ...c,
+        accounts: runningAccounts,
+        journals: [...c.journals, ...newJournals],
+        withholdingTaxes: [...newPotputs, ...c.withholdingTaxes],
+        payrollEntries: (c.payrollEntries || []).map((p) => updatedMap.get(p.id) || p),
+      };
+    });
+    return targets.length;
+  };
+
+  const handleDeletePayrollEntry = (entryId: string) => {
+    updateActiveClient((c) => {
+      const target = (c.payrollEntries || []).find((p) => p.id === entryId);
+      return {
+        ...c,
+        payrollEntries: (c.payrollEntries || []).filter((p) => p.id !== entryId),
+        journals: target?.postedJournalId
+          ? c.journals.filter((j) => j.id !== target.postedJournalId)
+          : c.journals,
+        withholdingTaxes: target?.syncedPotputId
+          ? c.withholdingTaxes.filter((w) => w.id !== target.syncedPotputId)
+          : c.withholdingTaxes,
+      };
+    });
   };
 
   // --- BANK MUTATION HANDLERS ---
@@ -846,7 +1312,59 @@ export default function App() {
     }));
   };
 
-  const handlePostMutationToJournal = (mutationId: string, counterAccountCode: string) => {
+  const handleUpdateMutationDraft = (
+    mutationId: string,
+    txCategory: BankMutationCategory,
+    counterAccountCode: string,
+    status: BankMutationStatus,
+    holdReason?: string
+  ) => {
+    updateActiveClient((c) => ({
+      ...c,
+      bankMutations: c.bankMutations.map((m) =>
+        m.id === mutationId
+          ? {
+              ...m,
+              txCategory,
+              counterAccountCode,
+              status,
+              holdReason: status === 'hold' ? holdReason : undefined,
+            }
+          : m
+      ),
+    }));
+  };
+
+  const handleBulkSaveMutationDrafts = (
+    updates: {
+      id: string;
+      txCategory: BankMutationCategory;
+      counterAccountCode: string;
+      status: BankMutationStatus;
+    }[]
+  ) => {
+    const map = new Map(updates.map((u) => [u.id, u]));
+    updateActiveClient((c) => ({
+      ...c,
+      bankMutations: c.bankMutations.map((m) => {
+        const u = map.get(m.id);
+        if (!u || m.postedJournalId) return m;
+        return {
+          ...m,
+          txCategory: u.txCategory,
+          counterAccountCode: u.counterAccountCode,
+          status: u.status,
+          holdReason: undefined,
+        };
+      }),
+    }));
+  };
+
+  const handlePostMutationToJournal = (
+    mutationId: string,
+    counterAccountCode: string,
+    txCategory?: BankMutationCategory
+  ) => {
     updateActiveClient((c) => {
       const mut = c.bankMutations.find((m) => m.id === mutationId);
       if (!mut || mut.postedJournalId) return c;
@@ -877,11 +1395,68 @@ export default function App() {
         journals: [...c.journals, journal],
         bankMutations: c.bankMutations.map((m) =>
           m.id === mutationId
-            ? { ...m, postedJournalId: journalId, counterAccountCode, reconciled: true }
+            ? {
+                ...m,
+                postedJournalId: journalId,
+                counterAccountCode,
+                txCategory: txCategory || m.txCategory,
+                status: 'posted',
+                holdReason: undefined,
+                reconciled: true,
+              }
             : m
         ),
       };
     });
+  };
+
+  const handlePostAllSavedMutations = (): number => {
+    const ready = activeClient.bankMutations.filter(
+      (m) => !m.postedJournalId && m.status === 'saved' && Boolean(m.counterAccountCode)
+    );
+    if (ready.length === 0) return 0;
+
+    updateActiveClient((c) => {
+      const createdJournals: JournalEntry[] = [];
+      const journalByMutId = new Map<string, string>();
+      for (const mut of c.bankMutations) {
+        if (mut.postedJournalId || mut.status !== 'saved' || !mut.counterAccountCode) continue;
+        const journalId = generateId('jbm');
+        journalByMutId.set(mut.id, journalId);
+        createdJournals.push({
+          id: journalId,
+          date: mut.date,
+          refNumber: mut.reference,
+          description: `Mutasi Bank: ${mut.description}`,
+          sourceType: 'bank_mutation',
+          sourceId: mut.id,
+          createdAt: new Date().toISOString(),
+          lines:
+            mut.type === 'credit'
+              ? [
+                  { id: generateId('jl'), accountCode: mut.bankAccountCode, debit: mut.amount, credit: 0 },
+                  { id: generateId('jl'), accountCode: mut.counterAccountCode, debit: 0, credit: mut.amount },
+                ]
+              : [
+                  { id: generateId('jl'), accountCode: mut.counterAccountCode, debit: mut.amount, credit: 0 },
+                  { id: generateId('jl'), accountCode: mut.bankAccountCode, debit: 0, credit: mut.amount },
+                ],
+        });
+      }
+
+      return {
+        ...c,
+        journals: [...c.journals, ...createdJournals],
+        bankMutations: c.bankMutations.map((m) => {
+          const jId = journalByMutId.get(m.id);
+          return jId
+            ? { ...m, postedJournalId: jId, status: 'posted', reconciled: true }
+            : m;
+        }),
+      };
+    });
+
+    return ready.length;
   };
 
   const handleDeleteMutation = (mutationId: string) => {
@@ -905,9 +1480,39 @@ export default function App() {
     }));
   };
 
-  // --- PPH BADAN, CALK & REKONSILIASI HANDLERS ---
+  // --- PPH BADAN, DAFTAR NOMINATIF, CALK & REKONSILIASI HANDLERS ---
   const handleUpdatePphConfig = (next: PphBadanConfig) => {
     updateActiveClient((c) => ({ ...c, pphConfig: next }));
+  };
+
+  const handleAddNominative = (record: NominativeExpenseRecord) => {
+    updateActiveClient((c) => ({
+      ...c,
+      nominativeList: [record, ...(c.nominativeList || [])],
+    }));
+  };
+
+  const handleImportNominatives = (records: NominativeExpenseRecord[]) => {
+    updateActiveClient((c) => ({
+      ...c,
+      nominativeList: [...records, ...(c.nominativeList || [])],
+    }));
+  };
+
+  const handleToggleNominativeProof = (id: string) => {
+    updateActiveClient((c) => ({
+      ...c,
+      nominativeList: (c.nominativeList || []).map((n) =>
+        n.id === id ? { ...n, hasProof: !n.hasProof } : n
+      ),
+    }));
+  };
+
+  const handleDeleteNominative = (id: string) => {
+    updateActiveClient((c) => ({
+      ...c,
+      nominativeList: (c.nominativeList || []).filter((n) => n.id !== id),
+    }));
   };
 
   const handleUpdateReconciliation = (next: BankReconciliationDraft) => {
@@ -998,6 +1603,7 @@ export default function App() {
       ...c,
       businessType: type,
       isPkp,
+      coaTemplateVersion: 4,
       accounts: getCoaTemplate(type, isPkp),
     }));
   };
@@ -1005,6 +1611,7 @@ export default function App() {
   const handleSyncMissingPsakAccounts = () => {
     updateActiveClient((c) => ({
       ...c,
+      coaTemplateVersion: 4,
       accounts: mergeMissingPsakAccounts(c.accounts, c.businessType, c.isPkp),
     }));
   };
@@ -1050,6 +1657,130 @@ export default function App() {
       purchases: [...records, ...c.purchases],
       journals: [...c.journals, ...journals],
     }));
+  };
+
+  const handleImportReceivablePayments = (rows: ArApImportRow[]): { matched: number; manual: number } => {
+    let matched = 0;
+    let manual = 0;
+    const nextSales = [...activeClient.sales];
+    const createdJournals: JournalEntry[] = [];
+
+    for (const row of rows) {
+      const invKey = row.invoiceNo.trim().toLowerCase();
+      const idx = nextSales.findIndex(
+        (s) =>
+          s.invoiceNo.trim().toLowerCase() === invKey &&
+          s.total - (s.paidAmount || 0) > 0
+      );
+
+      if (idx >= 0) {
+        const target = nextSales[idx];
+        const remaining = Math.max(0, target.total - (target.paidAmount || 0));
+        const applyAmt = Math.min(remaining, row.amount);
+        nextSales[idx] = {
+          ...target,
+          paidAmount: Math.min(target.total, (target.paidAmount || 0) + applyAmt),
+        };
+        createdJournals.push({
+          id: generateId('jar'),
+          date: row.date,
+          refNumber: `PEL/${target.invoiceNo}`,
+          description: `${row.note} — ${target.customerName} (${target.invoiceNo})`,
+          sourceType: 'sales_payment',
+          sourceId: target.id,
+          createdAt: new Date().toISOString(),
+          lines: [
+            { id: generateId('jl'), accountCode: row.cashBankAccountCode, debit: row.amount, credit: 0 },
+            { id: generateId('jl'), accountCode: '1-1300', debit: 0, credit: row.amount },
+          ],
+        });
+        matched += 1;
+      } else {
+        createdJournals.push({
+          id: generateId('jar'),
+          date: row.date,
+          refNumber: row.invoiceNo,
+          description: `Penerimaan Piutang: ${row.counterpartyName} — ${row.note}`,
+          sourceType: 'manual',
+          createdAt: new Date().toISOString(),
+          lines: [
+            { id: generateId('jl'), accountCode: row.cashBankAccountCode, debit: row.amount, credit: 0 },
+            { id: generateId('jl'), accountCode: '1-1300', debit: 0, credit: row.amount },
+          ],
+        });
+        manual += 1;
+      }
+    }
+
+    updateActiveClient((c) => ({
+      ...c,
+      sales: nextSales,
+      journals: [...c.journals, ...createdJournals],
+    }));
+
+    return { matched, manual };
+  };
+
+  const handleImportPayablePayments = (rows: ArApImportRow[]): { matched: number; manual: number } => {
+    let matched = 0;
+    let manual = 0;
+    const nextPurchases = [...activeClient.purchases];
+    const createdJournals: JournalEntry[] = [];
+
+    for (const row of rows) {
+      const invKey = row.invoiceNo.trim().toLowerCase();
+      const idx = nextPurchases.findIndex(
+        (p) =>
+          p.invoiceNo.trim().toLowerCase() === invKey &&
+          p.total - (p.paidAmount || 0) > 0
+      );
+
+      if (idx >= 0) {
+        const target = nextPurchases[idx];
+        const remaining = Math.max(0, target.total - (target.paidAmount || 0));
+        const applyAmt = Math.min(remaining, row.amount);
+        nextPurchases[idx] = {
+          ...target,
+          paidAmount: Math.min(target.total, (target.paidAmount || 0) + applyAmt),
+        };
+        createdJournals.push({
+          id: generateId('jap'),
+          date: row.date,
+          refNumber: `BYR/${target.invoiceNo}`,
+          description: `${row.note} — ${target.supplierName} (${target.invoiceNo})`,
+          sourceType: 'purchase_payment',
+          sourceId: target.id,
+          createdAt: new Date().toISOString(),
+          lines: [
+            { id: generateId('jl'), accountCode: '2-1100', debit: row.amount, credit: 0 },
+            { id: generateId('jl'), accountCode: row.cashBankAccountCode, debit: 0, credit: row.amount },
+          ],
+        });
+        matched += 1;
+      } else {
+        createdJournals.push({
+          id: generateId('jap'),
+          date: row.date,
+          refNumber: row.invoiceNo,
+          description: `Pembayaran Hutang: ${row.counterpartyName} — ${row.note}`,
+          sourceType: 'manual',
+          createdAt: new Date().toISOString(),
+          lines: [
+            { id: generateId('jl'), accountCode: '2-1100', debit: row.amount, credit: 0 },
+            { id: generateId('jl'), accountCode: row.cashBankAccountCode, debit: 0, credit: row.amount },
+          ],
+        });
+        manual += 1;
+      }
+    }
+
+    updateActiveClient((c) => ({
+      ...c,
+      purchases: nextPurchases,
+      journals: [...c.journals, ...createdJournals],
+    }));
+
+    return { matched, manual };
   };
 
   const handleImportExpenses = (records: ExpenseRecord[]) => {
@@ -1191,7 +1922,10 @@ export default function App() {
       fixedAssets: [],
       inventoryItems: [],
       inventoryMovements: [],
+      stockOpnames: [],
       withholdingTaxes: [],
+      payrollEntries: [],
+      nominativeList: [],
       pphConfig: {
         ...c.pphConfig,
         pph22Credit: 0,
@@ -1250,7 +1984,23 @@ export default function App() {
   };
 
   const handleExportExcel = () => {
-    exportFullFinancialWorkbook(activeClient, startDate, endDate);
+    void exportFullFinancialWorkbook(activeClient, startDate, endDate);
+  };
+
+  const handleExportOperationalExcel = () => {
+    void exportOperationalDashboardWorkbook(activeClient, startDate, endDate);
+  };
+
+  const handleExportPph21Excel = () => {
+    void exportPph21PayrollWorkbook(activeClient);
+  };
+
+  const handleExportNominativeExcel = () => {
+    void exportNominativeWorkbook(activeClient);
+  };
+
+  const handleExportWorksheet10Excel = () => {
+    void exportWorksheet10Workbook(activeClient, startDate, endDate);
   };
 
   return (
@@ -1262,87 +2012,88 @@ export default function App() {
         activeClient={activeClient}
         onSelectClient={setActiveClientId}
         onOpenClientModal={() => setClientModalOpen(true)}
-        onOpenAiModal={() => setAiModalOpen(true)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        <TopBar
-          activePage={activePage}
-          activeClient={activeClient}
-          startDate={startDate}
-          endDate={endDate}
-          onStartDateChange={setStartDate}
-          onEndDateChange={setEndDate}
-          onExportExcel={handleExportExcel}
-          onOpenClientModal={() => setClientModalOpen(true)}
-          onTogglePkp={handleToggleActiveClientPkp}
-          onOpenAiModal={() => setAiModalOpen(true)}
-          onOpenWipeModal={() => setWipeModalOpen(true)}
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
-        />
+        {/* Frozen Top Dashboard Header + Multi-PT Bar */}
+        <div className="sticky top-0 z-30 bg-white shadow-xs no-print">
+          <TopBar
+            activePage={activePage}
+            activeClient={activeClient}
+            startDate={startDate}
+            endDate={endDate}
+            onStartDateChange={setStartDate}
+            onEndDateChange={setEndDate}
+            onExportExcel={handleExportExcel}
+            onOpenClientModal={() => setClientModalOpen(true)}
+            onTogglePkp={handleToggleActiveClientPkp}
+            onOpenWipeModal={() => setWipeModalOpen(true)}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
 
-        {/* Multi-PT Simultaneous Database Switcher Bar */}
-        <nav
-          aria-label="Workspace Multi-PT"
-          className="bg-white border-b border-slate-200 px-4 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 no-print"
-        >
-          <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1 py-0.5">
-            <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap shrink-0 mr-1">
-              Database PT ({clients.length}):
-            </span>
-            {clients.map((c) => {
-              const isSelected = c.id === activeClient.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setActiveClientId(c.id)}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs transition-colors whitespace-nowrap shrink-0 ${
-                    isSelected
-                      ? 'bg-navy-800 border-navy-800 text-white font-semibold'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-navy-50 hover:border-navy-200 hover:text-navy-900'
-                  }`}
-                >
-                  <Building2 className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-gold-300' : 'text-slate-400'}`} />
-                  <span>{c.name}</span>
-                  <span className={`text-[11px] ${isSelected ? 'text-gold-200' : 'text-slate-500'}`}>
-                    {BUSINESS_TYPE_LABELS[c.businessType].replace('Perusahaan ', '')} · {c.isPkp ? 'PKP' : 'Non-PKP'} · {c.fiscalYear}
-                  </span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => setClientModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-gold-400 bg-gold-50/60 hover:bg-gold-50 text-xs font-medium text-navy-900 whitespace-nowrap shrink-0"
-              title="Tambah, duplikat, edit, atau muat backup PT"
-            >
-              <Plus className="w-3.5 h-3.5 text-gold-600" />
-              <span>PT Baru / Kelola</span>
-            </button>
-          </div>
+          {/* Multi-PT Simultaneous Database Switcher Bar */}
+          <nav
+            aria-label="Workspace Multi-PT"
+            className="bg-white border-b border-slate-200 px-4 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1 py-0.5">
+              <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap shrink-0 mr-1">
+                Database PT ({clients.length}):
+              </span>
+              {clients.map((c) => {
+                const isSelected = c.id === activeClient.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setActiveClientId(c.id)}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs transition-colors whitespace-nowrap shrink-0 ${
+                      isSelected
+                        ? 'bg-navy-800 border-navy-800 text-white font-semibold'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-navy-50 hover:border-navy-200 hover:text-navy-900'
+                    }`}
+                  >
+                    <Building2 className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-gold-300' : 'text-slate-400'}`} />
+                    <span>{c.name}</span>
+                    <span className={`text-[11px] ${isSelected ? 'text-gold-200' : 'text-slate-500'}`}>
+                      {BUSINESS_TYPE_LABELS[c.businessType].replace('Perusahaan ', '')} · {c.isPkp ? 'PKP' : 'Non-PKP'} · {c.fiscalYear}
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setClientModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-gold-400 bg-gold-50/60 hover:bg-gold-50 text-xs font-medium text-navy-900 whitespace-nowrap shrink-0"
+                title="Tambah, duplikat, edit, atau muat backup PT"
+              >
+                <Plus className="w-3.5 h-3.5 text-gold-600" />
+                <span>PT Baru / Kelola</span>
+              </button>
+            </div>
 
-          <div className="xl:hidden flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs shrink-0">
-            <span className="text-slate-500">Periode:</span>
-            <input
-              type="date"
-              aria-label="Tanggal mulai periode"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent font-mono text-slate-800 focus:outline-none"
-            />
-            <span className="text-slate-400">s/d</span>
-            <input
-              type="date"
-              aria-label="Tanggal akhir periode"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent font-mono text-slate-800 focus:outline-none"
-            />
-          </div>
-        </nav>
+            <div className="xl:hidden flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs shrink-0">
+              <span className="text-slate-500">Periode:</span>
+              <input
+                type="date"
+                aria-label="Tanggal mulai periode"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="bg-transparent font-mono text-slate-800 focus:outline-none"
+              />
+              <span className="text-slate-400">s/d</span>
+              <input
+                type="date"
+                aria-label="Tanggal akhir periode"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="bg-transparent font-mono text-slate-800 focus:outline-none"
+              />
+            </div>
+          </nav>
+        </div>
 
         <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto">
           {activePage === 'dashboard' && (
@@ -1354,7 +2105,17 @@ export default function App() {
               onNavigate={setActivePage}
               onOpenClientModal={() => setClientModalOpen(true)}
               onTogglePkp={handleToggleActiveClientPkp}
-              onOpenAiModal={() => setAiModalOpen(true)}
+            />
+          )}
+
+          {activePage === 'operasional' && (
+            <OperasionalDashboardView
+              key={`op-${activeClient.id}`}
+              client={activeClient}
+              startDate={startDate}
+              endDate={endDate}
+              onNavigate={setActivePage}
+              onExportOperationalExcel={handleExportOperationalExcel}
             />
           )}
 
@@ -1391,6 +2152,7 @@ export default function App() {
               onAddInventoryItem={handleAddInventoryItem}
               onDeleteInventoryItem={handleDeleteInventoryItem}
               onRecordMovement={handleRecordInventoryMovement}
+              onRecordStockOpname={handleRecordStockOpname}
               onPostManufacturingTransfer={handlePostManufacturingTransfer}
             />
           )}
@@ -1401,7 +2163,10 @@ export default function App() {
               client={activeClient}
               onAddMutation={handleAddMutation}
               onImportMutations={handleImportMutations}
+              onUpdateMutationDraft={handleUpdateMutationDraft}
+              onBulkSaveMutationDrafts={handleBulkSaveMutationDrafts}
               onPostMutationToJournal={handlePostMutationToJournal}
+              onPostAllSavedMutations={handlePostAllSavedMutations}
               onDeleteMutation={handleDeleteMutation}
               onClearAllMutations={handleClearAllMutations}
             />
@@ -1431,6 +2196,18 @@ export default function App() {
             />
           )}
 
+          {activePage === 'neraca-lajur' && (
+            <NeracaLajurView
+              key={activeClient.id}
+              client={activeClient}
+              startDate={startDate}
+              endDate={endDate}
+              onAddManualJournal={handleAddManualJournal}
+              onDeleteJournal={handleDeleteJournal}
+              onExportWorksheetExcel={handleExportWorksheet10Excel}
+            />
+          )}
+
           {activePage === 'aset-tetap' && (
             <AsetTetapView
               key={activeClient.id}
@@ -1453,6 +2230,19 @@ export default function App() {
             />
           )}
 
+          {activePage === 'pph-21' && (
+            <Pph21PayrollView
+              key={activeClient.id}
+              client={activeClient}
+              onAddPayrollEntry={handleAddPayrollEntry}
+              onImportPayrollEntries={handleImportPayrollEntries}
+              onPostPayrollEntry={handlePostPayrollEntry}
+              onPostAllUnpostedPayroll={handlePostAllUnpostedPayroll}
+              onDeletePayrollEntry={handleDeletePayrollEntry}
+              onExportPph21Excel={handleExportPph21Excel}
+            />
+          )}
+
           {activePage === 'pph-badan' && (
             <PphBadanView
               key={activeClient.id}
@@ -1461,6 +2251,11 @@ export default function App() {
               endDate={endDate}
               onUpdatePphConfig={handleUpdatePphConfig}
               onExportExcel={handleExportExcel}
+              onAddNominative={handleAddNominative}
+              onImportNominatives={handleImportNominatives}
+              onToggleNominativeProof={handleToggleNominativeProof}
+              onDeleteNominative={handleDeleteNominative}
+              onExportNominativeExcel={handleExportNominativeExcel}
             />
           )}
 
@@ -1494,11 +2289,14 @@ export default function App() {
               allClients={clients}
               onImportSales={handleImportSales}
               onImportPurchases={handleImportPurchases}
+              onImportReceivablePayments={handleImportReceivablePayments}
+              onImportPayablePayments={handleImportPayablePayments}
               onImportExpenses={handleImportExpenses}
               onImportMutations={handleImportMutations}
               onImportJournals={handleImportJournals}
               onSaveOpeningBalances={handleSaveOpeningBalances}
               onImportInventory={handleImportInventory}
+              onRecordStockOpname={handleRecordStockOpname}
               onImportFixedAssets={handleImportFixedAssets}
               onImportWithholdingTaxes={handleImportWithholdingTaxes}
               onImportAccounts={handleImportAccounts}
@@ -1531,15 +2329,6 @@ export default function App() {
         onClearActiveClientTransactions={handleClearActiveClientTransactions}
         onWipeAllToBlank={handleWipeAllToBlank}
         onResetToDemoData={handleResetToDemoData}
-      />
-
-      <AiAssistantModal
-        key={`ai-${activeClient.id}`}
-        isOpen={aiModalOpen}
-        onClose={() => setAiModalOpen(false)}
-        client={activeClient}
-        startDate={startDate}
-        endDate={endDate}
       />
     </div>
   );

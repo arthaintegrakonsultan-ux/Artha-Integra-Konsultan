@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Activity,
   ArrowLeftRight,
+  BarChart3,
   BookOpen,
   Building2,
   Calculator,
@@ -17,9 +18,10 @@ import {
   Receipt,
   Scale,
   ShoppingCart,
-  Sparkles,
+  Table2,
   TrendingUp,
   Upload,
+  Users,
 } from 'lucide-react';
 import { ActivePage, ClientCompany } from '../types/accounting';
 import { BUSINESS_TYPE_LABELS } from '../utils/formatters';
@@ -31,7 +33,6 @@ interface SidebarProps {
   activeClient: ClientCompany;
   onSelectClient: (id: string) => void;
   onOpenClientModal: () => void;
-  onOpenAiModal: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -43,9 +44,10 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    label: 'Ringkasan',
+    label: 'Ringkasan & Analitik',
     items: [
       { id: 'dashboard', title: 'Ikhtisar Keuangan', icon: LayoutDashboard },
+      { id: 'operasional', title: 'Dashboard Penjualan & Stok', icon: BarChart3 },
     ],
   },
   {
@@ -54,17 +56,18 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'penjualan', title: 'Penjualan & Piutang', icon: TrendingUp },
       { id: 'pembelian', title: 'Pembelian & Utang', icon: ShoppingCart },
       { id: 'biaya', title: 'Biaya & Beban', icon: Receipt },
-      { id: 'persediaan', title: 'Stok & Produksi', icon: Package },
+      { id: 'persediaan', title: 'Stok, Opname & Produksi', icon: Package },
       { id: 'mutasi', title: 'Mutasi Rekening', icon: ArrowLeftRight },
       { id: 'jurnal', title: 'Jurnal, Saldo & Tutup Buku', icon: FileText },
     ],
   },
   {
-    label: 'Laporan Keuangan (PSAK)',
+    label: 'Laporan Keuangan (SAK EP)',
     items: [
       { id: 'laba-rugi', title: 'Laba Rugi', icon: FileSpreadsheet },
-      { id: 'neraca', title: 'Neraca', icon: Scale },
+      { id: 'neraca', title: 'Laporan Posisi Keuangan', icon: Scale },
       { id: 'arus-kas', title: 'Arus Kas, Ekuitas & CALK', icon: Activity },
+      { id: 'neraca-lajur', title: 'Neraca Lajur (10 Kolom)', icon: Table2 },
       { id: 'buku-besar', title: 'Buku Besar', icon: BookOpen },
     ],
   },
@@ -73,7 +76,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'aset-tetap', title: 'Aset Tetap & Penyusutan', icon: Layers },
       { id: 'ppn-potput', title: 'PPN Masa & Potput', icon: Percent },
-      { id: 'pph-badan', title: 'PPh Badan (SPT 1771)', icon: Calculator },
+      { id: 'pph-21', title: 'Gaji & SPT PPh 21', icon: Users },
+      { id: 'pph-badan', title: 'PPh Badan, 25 & Nominatif', icon: Calculator },
       { id: 'rekonsiliasi', title: 'Rekonsiliasi Bank', icon: Landmark },
     ],
   },
@@ -93,7 +97,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeClient,
   onSelectClient,
   onOpenClientModal,
-  onOpenAiModal,
   mobileOpen,
   onCloseMobile,
 }) => {
@@ -125,7 +128,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* Active Client PT Switcher & AI Button */}
+      {/* Active Client PT Switcher */}
       <div className="px-3 py-3 border-b border-navy-800 space-y-2">
         <button
           type="button"
@@ -146,18 +149,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
           <ChevronDown className="w-4 h-4 text-gold-300 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            onOpenAiModal();
-            onCloseMobile();
-          }}
-          className="w-full flex items-center justify-center gap-2 rounded-lg bg-gold-400 hover:bg-gold-300 px-3 py-2 text-xs font-bold text-navy-950 transition-colors whitespace-nowrap"
-        >
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          <span>Asisten AI Konsultan</span>
         </button>
 
         {clients.length > 1 && (
@@ -248,7 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="hidden lg:block shrink-0 no-print">{content}</div>
+      <div className="hidden lg:block sticky top-0 h-screen shrink-0 no-print">{content}</div>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
